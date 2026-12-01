@@ -156,7 +156,7 @@ a{color:var(--blue)}
       <div class="kort"><h3>Skritt per hjerteslag</h3><div class="graf lav"><canvas id="g-effekt"></canvas></div>
         <div class="merknad">Skritt delt på antall hjerteslag i økta. Stiger når hjertet jobber mindre for samme bevegelse.</div></div>
       <div class="kort"><h3>Hvilepuls <span id="hvile-kilde">klokka og oksymeter</span></h3><div class="graf lav"><canvas id="g-hvile"></canvas></div>
-        <div class="merknad">Klokka: laveste 30-minutters snitt per døgn. Oksymeter: morgenmåling i ro, mer sammenlignbar fra dag til dag. En synkende hvilepuls over uker er et godt formtegn.</div></div>
+        <div class="merknad">Klokka: laveste 30-minutters snitt per døgn. Morgenmåling: liggende etter oppvåkning — snittpuls fra HRV-målingen med beltet når den er tatt, ellers pulsen fra oksymeteret. Mer sammenlignbar fra dag til dag. En synkende hvilepuls over uker er et godt formtegn.</div></div>
       <div class="kort"><h3>HRV om morgenen <span id="hrv-kilde">RMSSD med pulsbelte</span></h3><div class="graf lav"><canvas id="g-hrv"></canvas></div>
         <div class="merknad">2 min liggende rett etter oppvåkning. Enkeltmålinger svinger mye — se på ukesnittet (minst 3 målinger i uka). Grønt bånd = ditt normalområde siste 60 dager (median ± robust standardavvik, så enkeltmålinger ikke drar det). Innenfor båndet = som vanlig. Flere dager under båndet kan bety stress, sykdom eller for lite hvile — se det sammen med hvilepuls og søvn. Uvanlig høy HRV er ikke alltid et godt tegn.</div></div>
       <div class="kort"><h3>Mobilbruk <span id="bruk-snitt">per døgn, kl. 04–04</span></h3><div class="graf lav"><canvas id="g-bruk"></canvas></div>
@@ -597,7 +597,7 @@ async function last(){
   if (profil.kjonn === 'kvinne'){ GRENSER.midjeRisiko = 80; GRENSER.midjeBukfedme = 88; }
   var kropp = svar[1].map(function(r){
     var m = { id: r.id, dato: r.dato, x: msFra(r.dato), kilde: r.kilde, tid: r.tid == null ? null : +r.tid };
-    ['vekt_kg', 'midje_cm', 'hvilepuls', 'vo2maks', 'kondisjonsalder', 'spo2', 'hrv', 'bt_sys', 'bt_dia', 'bt_puls'].forEach(function(f){ m[f] = r[f] == null ? null : +r[f]; });
+    ['vekt_kg', 'midje_cm', 'hvilepuls', 'vo2maks', 'kondisjonsalder', 'spo2', 'hrv', 'bt_sys', 'bt_dia', 'bt_puls', 'oks_puls', 'hrv_puls'].forEach(function(f){ m[f] = r[f] == null ? null : +r[f]; });
     ['spist', 'do1', 'do2', 'klaer'].forEach(function(f){ m[f] = r[f]; });
     return m;
   });
@@ -621,7 +621,7 @@ async function last(){
   D.vektAndre = veiinger.filter(function(v){ return D.vekt.indexOf(v) < 0; });
   D.midje = kropp.filter(function(m){ return m.midje_cm != null; }).map(function(m){ return { x: m.x, y: m.midje_cm }; });
   D.hvile = kropp.filter(function(m){ return m.hvilepuls != null && m.kilde !== 'oksymeter'; }).map(function(m){ return { x: m.x, y: m.hvilepuls }; });
-  D.oksymeter = kropp.filter(function(m){ return m.kilde === 'oksymeter' && m.hvilepuls != null; }).map(function(m){ return { x: m.x, y: m.hvilepuls, spo2: m.spo2 }; });
+  D.oksymeter = kropp.filter(function(m){ return m.kilde === 'oksymeter' && m.hvilepuls != null; }).map(function(m){ return { x: m.x, y: m.hvilepuls, spo2: m.spo2, hrv: m.hrv, oks: m.oks_puls, hrvP: m.hrv_puls }; });   // hvilepuls: HRV-beltets puls når HRV er målt, ellers oksymeterets
   D.bt = kropp.filter(function(m){ return m.bt_sys != null && m.bt_dia != null; })
     .map(function(m){ return { x: m.tid || m.x, dato: m.dato, sys: m.bt_sys, dia: m.bt_dia, puls: m.bt_puls }; }).sort(function(a, b){ return a.x - b.x; });
   D.hrv = kropp.filter(function(m){ return m.hrv != null; }).map(function(m){ return { x: m.x, y: m.hrv }; });
@@ -851,7 +851,7 @@ function tegnKondisjon(){
   var sistS = D.kropp.filter(function(m){ return m.spo2 != null; }).pop();
   $('hvile-kilde').textContent = sistS ? 'siste SpO₂ ' + k(sistS.spo2) + ' % (' + kd(sistS.x) + ')' : 'klokka og oksymeter';
   graf('g-hvile', 'scatter', [punkt('Klokka (døgn)', hv, F.faint, { pointRadius: 2.5 }), linje('Klokka, snitt 7 døgn', rullende(hv, 7), F.lilla),
-      punkt('Morgenmåling', ok, F.ok, { pointRadius: 4, pointStyle: 'rectRot', etter: function(r){ return r.spo2 != null ? 'SpO₂ ' + k(r.spo2) + ' %' : ''; } })],
+      punkt('Morgenmåling', ok, F.ok, { pointRadius: 4, pointStyle: 'rectRot', etter: function(r){ return [r.hrvP != null ? 'HRV-belte ' + k(r.hrvP) : null, r.oks != null ? 'oksymeter ' + k(r.oks) : null, r.spo2 != null ? 'SpO₂ ' + k(r.spo2) + ' %' : null].filter(Boolean).join(', '); } })],
     { enhet: 'slag/min', utenForklaring: !ok.length, tom: 'Slå på «Hent vekt og hvilepuls» og gi tilgang i appen', y: { suggestedMin: 50, suggestedMax: 85 },
       referanser: { linjer: D.profil.hvilepuls ? [{ y: D.profil.hvilepuls, tekst: 'profil ' + D.profil.hvilepuls, farge: F.faint, venstre: true }] : [] } });
 
@@ -898,7 +898,7 @@ function tegnKondisjon(){
   // kilden ikke bytter (og tallet hopper ~9) bare fordi det er en stund siden forrige oksymetermåling.
   var nyeOk = ok.filter(function(p){ return p.x > Date.now() - 90 * DAG; }).slice(-7);
   var hv7 = hv.filter(function(p){ return p.x > Date.now() - 7.5 * DAG; }).map(function(p){ return p.y; });   // 7 kalenderdøgn, ikke 7 siste rader
-  var hvileKilde = nyeOk.length >= 3 ? 'snitt av ' + nyeOk.length + ' morgenmålinger med oksymeter' : hv7.length ? 'snitt siste 7 døgn fra klokka' : 'fra profilen';
+  var hvileKilde = nyeOk.length >= 3 ? 'snitt av ' + nyeOk.length + ' morgenmålinger, ' + nyeOk.filter(function(p){ return p.hrvP != null; }).length + ' av dem fra HRV-beltet' : hv7.length ? 'snitt siste 7 døgn fra klokka' : 'fra profilen';
   var hvile = nyeOk.length >= 3 ? snitt(nyeOk.map(function(p){ return p.y; })) : hv7.length ? snitt(hv7) : D.profil.hvilepuls;
   if (hvile){
     var vo2 = 15.3 * D.profil.makspuls / hvile;
@@ -911,12 +911,15 @@ function tegnKondisjon(){
   // Kurve: samme formel bakover i tid, med dagens makspuls. Oksymeter: snitt av inntil 7 målinger siste 90 dager
   // (minst 3, som tallet over). Klokka: snitt siste 7 døgn. Bare hvilepulsen endrer seg, så kurven viser retning.
   var mp = D.profil.makspuls, okS = ok.slice().sort(function(a, b){ return a.x - b.x; });
-  var vo2Ok = mp ? okS.map(function(p){ var l = okS.filter(function(q){ return q.x <= p.x && q.x > p.x - 90 * DAG; }).slice(-7);
-    return l.length >= 3 ? { x: p.x, y: 15.3 * mp / snitt(l.map(function(q){ return q.y; })) } : null; }).filter(Boolean) : [];
+  var morgenKurve = function(felt){ var s = okS.filter(function(p){ return p[felt] != null; });
+    return mp ? s.map(function(p){ var l = s.filter(function(q){ return q.x <= p.x && q.x > p.x - 90 * DAG; }).slice(-7);
+      return l.length >= 3 ? { x: p.x, y: 15.3 * mp / snitt(l.map(function(q){ return q[felt]; })) } : null; }).filter(Boolean) : []; };
+  var vo2Hrv = morgenKurve('hrvP'), vo2Oks = morgenKurve('oks');
   var vo2Kl = mp ? rullende(hv.slice().sort(function(a, b){ return a.x - b.x; }), 7.5).filter(function(p){ return p.y; })
     .map(function(p){ return { x: p.x, y: 15.3 * mp / p.y }; }) : [];
-  graf('g-vo2-anslag', 'scatter', [linje('Oksymeter (morgen)', vo2Ok, F.teal, { pointRadius: 3 }), linje('Klokka (søvnpuls)', vo2Kl, F.faint, { borderWidth: 1.5 })],
-    { enhet: 'ml/kg/min', x: xRamme(vo2Ok.concat(vo2Kl)), tom: 'Krever hvilepuls fra oksymeter eller klokka' });
+  graf('g-vo2-anslag', 'scatter', [linje('HRV-belte (morgen)', vo2Hrv, F.teal, { pointRadius: 3 }), linje('Oksymeter (morgen)', vo2Oks, F.orange, { pointRadius: 3 }),
+      linje('Klokka (søvnpuls)', vo2Kl, F.faint, { borderWidth: 1.5 })],
+    { enhet: 'ml/kg/min', x: xRamme(vo2Hrv.concat(vo2Oks, vo2Kl)), tom: 'Krever morgenpuls (HRV-belte eller oksymeter) eller klokka' });
   var ntnu = D.ntnu.map(function(m){ return { x: m.x, y: m.vo2maks }; });
   // Klokkas VO₂maks-anslag (Samsung Health) i samme graf, når det finnes
   var vo2k = D.klokke.filter(function(d){ return d.vo2maks != null; }).map(function(d){ return { x: d.x, y: d.vo2maks }; });
