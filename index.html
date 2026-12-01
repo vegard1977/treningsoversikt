@@ -168,6 +168,7 @@ a{color:var(--blue)}
         <h3>Anslag fra puls</h3>
         <div class="stor" id="vo2-anslag">–</div>
         <div class="graf lav" style="margin:8px 0 10px"><canvas id="g-vo2-anslag"></canvas></div>
+        <div class="merknad" id="vo2-norm" style="margin-bottom:8px"></div>
         <div class="merknad" id="vo2-tekst"></div>
       </div>
       <div class="kort">
@@ -291,6 +292,27 @@ function msFra(d){ return Date.parse(d + 'T12:00:00'); }
 function snitt(a){ return a.length ? a.reduce(function(x, y){ return x + y; }, 0) / a.length : null; }
 function pst(a, b){ return a != null && b ? (a / b - 1) * 100 : null; }
 function fortegn(v, d){ return (v > 0 ? '+' : v < 0 ? '−' : '±') + k(Math.abs(v), d); }
+// Kondisjonstall i HUNT3 (Loe m.fl. 2013, PLoS ONE, tabell 2): snitt ± standardavvik, ml/kg/min, friske voksne.
+// Andre aldersgrupper: ca. 7 % lavere per tiår (NTNU CERG), regnet fra nærmeste gruppe.
+var HUNT_VO2 = { mann: { 40: [47.2, 7.7], 50: [42.6, 7.4] }, kvinne: { 40: [38.4, 6.9], 50: [34.4, 5.7] } };
+function vo2Norm(alder, kjonn){
+  if (!alder) return null;
+  var kv = kjonn === 'kvinne', t = HUNT_VO2[kv ? 'kvinne' : 'mann'], tiar = Math.max(20, Math.min(80, Math.floor(alder / 10) * 10)), g = tiar <= 40 ? 40 : 50;
+  var f = Math.pow(0.93, (tiar - g) / 10);
+  return { snitt: t[g][0] * f, sd: t[g][1] * f, gruppe: (kv ? 'kvinner ' : 'menn ') + tiar + '–' + (tiar + 9) + ' år', beregnet: tiar !== g,
+    risiko: alder >= 50 ? (kv ? 21 : 28) : null };
+}
+// Bånd og linjer til kondisjonsgrafene: rødt = lavt, gult = under snittet, grønt = over snittet, turkis = høyt
+function vo2Ref(n){
+  if (!n) return {};
+  var a = n.snitt - n.sd, b = n.snitt + n.sd;
+  return { band: [{ fra: 0, til: a, farge: F.bad }, { fra: a, til: n.snitt, farge: F.warn }, { fra: n.snitt, til: b, farge: F.ok }, { fra: b, til: 100, farge: F.teal }],
+    linjer: [{ y: n.snitt, tekst: 'snitt ' + n.gruppe + ' ' + k(n.snitt, 0), farge: F.faint, venstre: true }]
+      .concat(n.risiko ? [{ y: n.risiko, tekst: 'økt risiko under ' + n.risiko, farge: F.bad, venstre: true, under: true }] : []) };
+}
+function vo2Klasse(v, n){
+  return v < n.snitt - n.sd ? 'lavt' : v < n.snitt ? 'under snittet' : v < n.snitt + n.sd ? 'over snittet' : 'høyt';
+}
 function alderFra(fd){ if (!fd) return null; var f = new Date(fd), n = new Date(); return n.getFullYear() - f.getFullYear() - (n < new Date(n.getFullYear(), f.getMonth(), f.getDate()) ? 1 : 0); }
 // Mandag i uka (lokal tid) som nøkkel
 function ukeStart(ms){ var d = new Date(ms); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return d.getTime(); }
@@ -917,14 +939,23 @@ function tegnKondisjon(){
   var vo2Hrv = morgenKurve('hrvP'), vo2Oks = morgenKurve('oks');
   var vo2Kl = mp ? rullende(hv.slice().sort(function(a, b){ return a.x - b.x; }), 7.5).filter(function(p){ return p.y; })
     .map(function(p){ return { x: p.x, y: 15.3 * mp / p.y }; }) : [];
+  var norm = vo2Norm(D.profil.alder, D.profil.kjonn), normY = norm ? { suggestedMin: Math.min(norm.risiko || 99, norm.snitt - 1.6 * norm.sd) - 2, suggestedMax: norm.snitt + 1.6 * norm.sd } : {};
+  if (norm){
+    $('vo2-norm').innerHTML = 'For ' + norm.gruppe + ' er snittet ' + k(norm.snitt, 0) + ' ml/kg/min (HUNT3' + (norm.beregnet ? ', regnet om fra nærmeste aldersgruppe' : '') + '). ' +
+      '<b style="color:' + F.bad + '">Lavt</b> under ' + k(norm.snitt - norm.sd, 0) + ', <b style="color:' + F.warn + '">under snittet</b> ' + k(norm.snitt - norm.sd, 0) + '–' + k(norm.snitt, 0) +
+      ', <b style="color:' + F.ok + '">over snittet</b> ' + k(norm.snitt, 0) + '–' + k(norm.snitt + norm.sd, 0) + ', <b style="color:' + F.teal + '">høyt</b> over ' + k(norm.snitt + norm.sd, 0) + '.' +
+      (typeof vo2 !== 'undefined' && hvile ? ' Anslaget ditt (≈ ' + k(vo2, 0) + ') er <b>' + vo2Klasse(vo2, norm) + '</b>.' : '') +
+      (norm.risiko ? ' Under ' + norm.risiko + ' henger i studier sammen med klart høyere risiko for hjerte- og karsykdom.' : '') +
+      ' I store studier henger hver økning på 3,5 ml/kg/min sammen med ca. 13 % lavere dødelighet, så det viktigste er at kurven går opp over tid.';
+  } else $('vo2-norm').textContent = 'Legg inn fødselsdato og kjønn i profilen for å se hva som er lavt og høyt for din alder.';
   graf('g-vo2-anslag', 'scatter', [linje('HRV-belte (morgen)', vo2Hrv, F.teal, { pointRadius: 3 }), linje('Oksymeter (morgen)', vo2Oks, F.orange, { pointRadius: 3 }),
       linje('Klokka (søvnpuls)', vo2Kl, F.faint, { borderWidth: 1.5 })],
-    { enhet: 'ml/kg/min', x: xRamme(vo2Hrv.concat(vo2Oks, vo2Kl)), tom: 'Krever morgenpuls (HRV-belte eller oksymeter) eller klokka' });
+    { enhet: 'ml/kg/min', referanser: vo2Ref(norm), y: normY, etter: norm ? function(y){ return vo2Klasse(y, norm); } : null, x: xRamme(vo2Hrv.concat(vo2Oks, vo2Kl)), tom: 'Krever morgenpuls (HRV-belte eller oksymeter) eller klokka' });
   var ntnu = D.ntnu.map(function(m){ return { x: m.x, y: m.vo2maks }; });
   // Klokkas VO₂maks-anslag (Samsung Health) i samme graf, når det finnes
   var vo2k = D.klokke.filter(function(d){ return d.vo2maks != null; }).map(function(d){ return { x: d.x, y: d.vo2maks }; });
   graf('g-vo2', 'scatter', [linje('NTNU kondisjonstall', ntnu, F.ok, { pointRadius: 4 }), punkt('Klokka', vo2k, F.faint)],
-    { des: 1, enhet: 'ml/kg/min', utenForklaring: !vo2k.length, x: xRamme(ntnu.concat(vo2k)), tom: 'Ingen resultater lagt inn ennå' });
+    { des: 1, enhet: 'ml/kg/min', referanser: vo2Ref(norm), y: normY, etter: norm ? function(y){ return vo2Klasse(y, norm); } : null, utenForklaring: !vo2k.length, x: xRamme(ntnu.concat(vo2k)), tom: 'Ingen resultater lagt inn ennå' });
 }
 
 async function lagreNtnu(){
