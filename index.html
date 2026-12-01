@@ -167,6 +167,7 @@ a{color:var(--blue)}
       <div class="kort">
         <h3>Anslag fra puls</h3>
         <div class="stor" id="vo2-anslag">–</div>
+        <div class="graf lav" style="margin:8px 0 10px"><canvas id="g-vo2-anslag"></canvas></div>
         <div class="merknad" id="vo2-tekst"></div>
       </div>
       <div class="kort">
@@ -907,6 +908,15 @@ function tegnKondisjon(){
       ').' + (klokkaVo2 ? ' Med klokkas søvnpuls blir det ≈ ' + k(klokkaVo2, 0) + '.' : '') +
       ' Usikkerheten er stor (ca. ±15 %), særlig hvis makspulsen er anslått. Bruk den til å se retning over tid, ikke som fasit. NTNU-kalkulatoren til høyre er bedre validert.';
   } else $('vo2-tekst').textContent = 'Krever hvilepuls (fra klokka eller i profilen).';
+  // Kurve: samme formel bakover i tid, med dagens makspuls. Oksymeter: snitt av inntil 7 målinger siste 90 dager
+  // (minst 3, som tallet over). Klokka: snitt siste 7 døgn. Bare hvilepulsen endrer seg, så kurven viser retning.
+  var mp = D.profil.makspuls, okS = ok.slice().sort(function(a, b){ return a.x - b.x; });
+  var vo2Ok = mp ? okS.map(function(p){ var l = okS.filter(function(q){ return q.x <= p.x && q.x > p.x - 90 * DAG; }).slice(-7);
+    return l.length >= 3 ? { x: p.x, y: 15.3 * mp / snitt(l.map(function(q){ return q.y; })) } : null; }).filter(Boolean) : [];
+  var vo2Kl = mp ? rullende(hv.slice().sort(function(a, b){ return a.x - b.x; }), 7.5).filter(function(p){ return p.y; })
+    .map(function(p){ return { x: p.x, y: 15.3 * mp / p.y }; }) : [];
+  graf('g-vo2-anslag', 'scatter', [linje('Oksymeter (morgen)', vo2Ok, F.teal, { pointRadius: 3 }), linje('Klokka (søvnpuls)', vo2Kl, F.faint, { borderWidth: 1.5 })],
+    { enhet: 'ml/kg/min', x: xRamme(vo2Ok.concat(vo2Kl)), tom: 'Krever hvilepuls fra oksymeter eller klokka' });
   var ntnu = D.ntnu.map(function(m){ return { x: m.x, y: m.vo2maks }; });
   // Klokkas VO₂maks-anslag (Samsung Health) i samme graf, når det finnes
   var vo2k = D.klokke.filter(function(d){ return d.vo2maks != null; }).map(function(d){ return { x: d.x, y: d.vo2maks }; });
