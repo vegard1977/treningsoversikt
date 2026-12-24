@@ -102,7 +102,9 @@ button.lenke{background:none;border:none;color:var(--soft);cursor:pointer;paddin
 .skjema label{display:grid;gap:3px;font-size:.82rem;color:var(--faint)}
 .st-rad{display:grid;grid-template-columns:minmax(0,1fr) 80px 70px 80px;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
 .st-rad small{display:block;color:var(--faint);font-size:.82rem}
-.st-rad input{width:100%;height:44px;text-align:center}
+.st-rad input:not([type=checkbox]){width:100%;height:44px;text-align:center}
+.st-navn{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}.st-navn input{flex:none;width:22px;height:22px;margin:0;accent-color:var(--ok)}
+.st-rad.av .st-navn>span,.st-rad.av input:not([type=checkbox]){opacity:.45}
 .st-bunn{display:grid;grid-template-columns:160px minmax(0,1fr) auto;gap:8px;margin-top:14px}
 .st-bunn input,.st-bunn button{height:44px}
 .st-okt{padding:10px 0;border-bottom:1px solid var(--line);color:var(--soft);font-size:.92rem}
@@ -110,7 +112,7 @@ button.lenke{background:none;border:none;color:var(--soft);cursor:pointer;paddin
 #fane-styrke .kort{max-width:760px}
 .st-rad.uten{grid-template-columns:1fr}
 .st-rad.hode{padding:0 0 4px;color:var(--faint);font-size:.82rem;text-align:center}
-@media (max-width:520px){.st-rad{grid-template-columns:minmax(0,1fr) 58px 50px 58px;gap:6px}.st-rad input{padding:7px 4px}.st-bunn{grid-template-columns:minmax(0,1fr) auto}.st-bunn #st-notat{grid-column:1/-1;grid-row:1}}
+@media (max-width:520px){.st-rad{grid-template-columns:minmax(0,1fr) 58px 50px 58px;gap:6px}.st-rad input:not([type=checkbox]){padding:7px 4px}.st-bunn{grid-template-columns:minmax(0,1fr) auto}.st-bunn #st-notat{grid-column:1/-1;grid-row:1}}
 .stor{font-size:2rem;font-weight:700;font-variant-numeric:tabular-nums}
 a{color:var(--blue)}
 [hidden]{display:none !important}
@@ -276,7 +278,7 @@ a{color:var(--blue)}
         <input id="st-notat" placeholder="Notat" aria-label="Notat til styrkeøkta">
         <button class="hoved" id="st-lagre">Lagre økt</button>
       </div>
-      <div class="merknad" id="st-melding" aria-live="polite">Skriv kg, eller reps uten vekt. Grå tall for serier og reps lagres hvis du ikke skriver noe annet. Ulike reps: «10, 8». Tidligere økt: velg datoen.</div>
+      <div class="merknad" id="st-melding" aria-live="polite">Tallene fra forrige gang er fylt inn. Rett det som er endret, og ta bort haken på øvelser du ikke gjorde. Ulike reps: «10, 8». Tidligere økt: velg datoen.</div>
     </div>
     <h2>Styrkeøkter</h2>
     <div class="kort" id="st-okter"></div>
@@ -1520,17 +1522,25 @@ var ST_KLADD = 'trening-styrke-kladd-v1';
 function stOkter(){ return STYRKE.filter(function(r){ return r.id !== 'program'; }).sort(function(a, b){ return a.dato < b.dato ? 1 : -1; }); }
 function stProgram(){ var p = STYRKE.filter(function(r){ return r.id === 'program'; })[0]; return p && p.data.ovelser || []; }
 function stTekst(s){ return [s.kg ? s.kg + ' kg' : '', [s.serier, s.reps].filter(Boolean).join(' × ')].filter(Boolean).join(' · '); }
-// fyll = ta med de grå tallene for serier og reps i øvelser der noe er skrevet (ved lagring, ikke i kladden)
-function stLesSkjema(fyll){
+// Det som står i feltene er det som lagres. alt = ta med øvelser uten hake og gjort-merket (til kladden)
+function stLesSkjema(alt){
   var sett = {};
   document.querySelectorAll('#st-liste .st-rad[data-id]').forEach(function(r){
-    var f = r.querySelectorAll('input'); if (!f.length) return;
-    var v = [].map.call(f, function(e){ return e.value.trim(); });
-    if (!v[0] && !v[1] && !v[2]) return;
-    if (fyll) [1, 2].forEach(function(i){ v[i] = v[i] || (f[i].placeholder === '–' ? '' : f[i].placeholder); });
+    var hake = r.querySelector('input[type=checkbox]'); if (!hake || (!hake.checked && !alt)) return;
+    var v = [].map.call(r.querySelectorAll('input:not([type=checkbox])'), function(e){ return e.value.trim(); });
+    if (!alt && !v[0] && !v[1] && !v[2]) return;
     sett[r.dataset.id] = { kg: v[0], serier: v[1], reps: v[2] };
+    if (alt) sett[r.dataset.id].gjort = hake.checked;
   });
   return { sett: sett, notat: $('st-notat').value.trim() };
+}
+// 0 serier eller 0 reps betyr at øvelsen ikke ble gjort
+function stGjort(s){ return !!s && s.serier !== '0' && s.reps !== '0'; }
+// Forslag til neste gang: kg fra sist øvelsen ble gjort, serier og reps fra sist de ble skrevet, ellers programmet
+function stForrige(o, okter){
+  var l = okter.map(function(k){ return (k.data.sett || {})[o.id]; }).filter(stGjort);
+  function sist(felt){ return (l.filter(function(s){ return s[felt]; })[0] || o)[felt] || ''; }
+  return { kg: l.length ? l[0].kg || '' : '', serier: sist('serier'), reps: sist('reps'), sist: l[0] || null };
 }
 function stKladd(){ try { return JSON.parse(localStorage.getItem(ST_KLADD)); } catch(e){ return null; } }
 function tegnStyrke(){
@@ -1540,11 +1550,15 @@ function tegnStyrke(){
   var vis = kladd || (denne && denne.data) || {}, ks = vis.sett || {};   // uten kladd vises økta som alt er lagret på datoen
   $('st-siste').textContent = okter.length ? 'sist ' + okter[0].dato.split('-').reverse().join('.') : '';
   $('st-liste').innerHTML = (prog.length ? '<div class="st-rad hode"><span></span><span>kg</span><span>serier</span><span>reps</span></div>' : '') + prog.map(function(o){
-    var f = okter.filter(function(k){ return k !== denne && (k.data.sett || {})[o.id]; })[0], k = ks[o.id] || {}, sist = f ? f.data.sett[o.id] : {};
-    function felt(navn, verdi, graa, modus){ return '<input inputmode="' + modus + '" placeholder="' + esc(graa || '–') + '" aria-label="' + esc(o.navn) + ', ' + navn + '" value="' + esc(verdi) + '">'; }
-    return '<div class="st-rad' + (o.utenTall ? ' uten' : '') + '" data-id="' + esc(o.id) + '"><div>' + esc(o.navn) + (o.forslag ? ' <span class="merke">forslag</span>' : '') +
-      '<small>' + [esc(o.plan), f ? 'sist ' + esc(stTekst(sist)) : ''].filter(Boolean).join(' · ') + '</small></div>' + (o.utenTall ? '</div>' :
-      felt('kg', k.kg, '', 'decimal') + felt('serier', k.serier, sist.serier || o.serier, 'numeric') + felt('repetisjoner', k.reps, sist.reps || o.reps, 'decimal') + '</div>');
+    var andre = okter.filter(function(k){ return k !== denne; }), f = stForrige(o, andre), k = ks[o.id], v = {};
+    // Kladden vises som den er. Ellers: lagret verdi, og forrige verdi der det er tomt
+    ['kg', 'serier', 'reps'].forEach(function(n){ v[n] = k && ('gjort' in k || n === 'kg') ? k[n] : (k && k[n]) || f[n]; });
+    var gjort = k ? ('gjort' in k ? k.gjort : stGjort(k)) : kladd || !denne ? !andre.length || andre.slice(0, 3).some(function(x){ return stGjort((x.data.sett || {})[o.id]); }) : false;
+    function felt(navn, verdi, modus){ return '<input inputmode="' + modus + '" placeholder="–" aria-label="' + esc(o.navn) + ', ' + navn + '" value="' + esc(verdi) + '">'; }
+    var tekst = '<span>' + esc(o.navn) + (o.forslag ? ' <span class="merke">forslag</span>' : '') + '<small>' + [esc(o.plan), f.sist ? 'sist ' + esc(stTekst(f.sist)) : ''].filter(Boolean).join(' · ') + '</small></span>';
+    if (o.utenTall) return '<div class="st-rad uten" data-id="' + esc(o.id) + '"><div>' + tekst + '</div></div>';
+    return '<div class="st-rad' + (gjort ? '' : ' av') + '" data-id="' + esc(o.id) + '"><label class="st-navn"><input type="checkbox" aria-label="' + esc(o.navn) + ' er gjort"' + (gjort ? ' checked' : '') + '>' + tekst + '</label>' +
+      felt('kg', v.kg, 'decimal') + felt('serier', v.serier, 'numeric') + felt('repetisjoner', v.reps, 'decimal') + '</div>';
   }).join('') || '<div class="merknad">' + (styrkeFeil ? 'Fikk ikke hentet programmet: ' + esc(styrkeFeil) : 'Programmet er ikke lagt inn.') + '</div>';
   $('st-notat').value = vis.notat || '';
   var navn = {}; prog.forEach(function(o){ navn[o.id] = o.navn; });
@@ -1556,9 +1570,9 @@ function tegnStyrke(){
   }).join('') || '<div class="merknad">Ingen styrkeøkter ennå.</div>';
 }
 async function lagreStyrke(){
-  var d = $('st-dato').value, data = stLesSkjema(true);
+  var d = $('st-dato').value, data = stLesSkjema();
   if (!d){ alert('Velg dato.'); return; }
-  if (!Object.keys(data.sett).length){ alert('Fyll inn minst én øvelse.'); return; }
+  if (!Object.keys(data.sett).length){ alert('Hak av minst én øvelse.'); return; }
   if (stOkter().some(function(k){ return k.dato === d; }) && !confirm('Det finnes allerede en styrkeøkt for ' + d + '. Erstatte den med det som står her?')) return;
   $('st-lagre').disabled = true;
   try {
@@ -1567,7 +1581,7 @@ async function lagreStyrke(){
     localStorage.removeItem(ST_KLADD);
     STYRKE = STYRKE.filter(function(r){ return r.id !== 'okt-' + d; }).concat([{ id: 'okt-' + d, dato: d, data: data }]);
     tegnStyrke();
-    $('st-melding').textContent = 'Lagret ✓';
+    $('st-melding').textContent = 'Lagret ✓ ' + Object.keys(data.sett).length + ' øvelser.';
   } catch(e){ $('st-melding').textContent = 'Ikke lagret: ' + e.message + '. Tallene står fortsatt i feltene.'; }
   finally { $('st-lagre').disabled = false; }
 }
@@ -1612,7 +1626,10 @@ $('ntnu-dato').value = (function(){ var d = new Date(); d.setMinutes(d.getMinute
 $('st-dato').value = $('ntnu-dato').value;
 // Bare datoen er byttet: vis økta som er lagret den dagen. Er noe skrevet, følger det med til ny dato.
 $('st-dato').addEventListener('input', function(e){ if (!stKladd()){ e.stopPropagation(); tegnStyrke(); } });
-$('fane-styrke').addEventListener('input', function(){ try { localStorage.setItem(ST_KLADD, JSON.stringify(Object.assign({ dato: $('st-dato').value }, stLesSkjema()))); } catch(e) {} });
+$('fane-styrke').addEventListener('input', function(e){
+  var rad = e.target.closest('.st-rad[data-id]'), hake = rad && rad.querySelector('input[type=checkbox]');
+  if (hake){ if (e.target !== hake) hake.checked = true; rad.classList.toggle('av', !hake.checked); }   // skriver du i en øvelse, er den gjort
+  try { localStorage.setItem(ST_KLADD, JSON.stringify(Object.assign({ dato: $('st-dato').value }, stLesSkjema(true)))); } catch(e) {} });
 $('st-lagre').addEventListener('click', lagreStyrke);
 $('ntnu-lagre').addEventListener('click', function(){ lagreNtnu().catch(function(e){ alert(e.message); }); });
 // Kopi av alle tabellene som én fil på maskinen (helsedata: legges ikke i git eller på nettet)
