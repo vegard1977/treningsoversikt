@@ -125,7 +125,7 @@ a{color:var(--blue)}
       <button data-fane="okter">Økter</button>
       <button data-fane="styrke">Styrke</button>
     </nav>
-    <div class="hoyre"><span id="hentet"></span><button class="lenke" id="logg-ut" hidden>Logg ut</button></div>
+    <div class="hoyre"><span id="hentet"></span><button class="lenke" id="kopi" hidden>Last ned kopi</button><button class="lenke" id="logg-ut" hidden>Logg ut</button></div>
   </header>
 
   <section class="kort innlogging" id="innlogging">
@@ -417,7 +417,7 @@ function beregnOkt(o, profil){
   var maks = +o.makspuls || profil.makspuls;   // makspulsen da økta ble gjort (lagres fra nå av)
   // Konsolltiden, ellers appens egen stoppeklokke (som appen selv gjør)
   var min = o.varighet_s ? o.varighet_s / 60 : (o.slutt > o.start ? (o.slutt - o.start) / 60000 : null);
-  var b = { o: o, x: o.start, min: min, spm: o.skritt && min ? o.skritt / min : null, kpm: o.kcal && min ? o.kcal / min : null,
+  var b = { o: o, x: +sted(o.start, o.utc_min), min: min, spm: o.skritt && min ? o.skritt / min : null, kpm: o.kcal && min ? o.kcal / min : null,
             kcalSammenlign: o.start >= D.kcalFra && !o.kcal_ca, puls: o.puls || [] };   // omtrentlig kcal sammenlignes ikke
   var p = b.puls;
   if (p.length > 30){
@@ -619,7 +619,19 @@ function rullendeOkter(p, n){ return p.map(function(q, i){ return { x: q.x, y: s
 // Lokale klokketimer etter midnatt ved starten av dato (25 = kl. 01 natta etter). Regnes fra klokkeslettet,
 // ikke fra ms-differansen, så natta sommertid skifter gir ikke én time feil.
 function isoLokal(t){ return t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2); }
-function timerEtter(iso, dato){ var t = new Date(iso); return Math.round((msFra(isoLokal(t)) - msFra(dato)) / DAG) * 24 + t.getHours() + t.getMinutes() / 60; }
+// Lokal tid der målingen ble gjort, uansett hvor siden åpnes. min = minutter foran UTC, null = Norge.
+// Gir en Date der getHours() og datoen stemmer med klokka på stedet.
+var osloFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Oslo', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' });
+function osloMin(ms){
+  var p = {}; osloFmt.formatToParts(ms).forEach(function(x){ p[x.type] = +x.value; });
+  return Math.round((Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - ms) / 60000 / 15) * 15;
+}
+function sted(t, min){
+  var ms = +new Date(t), pc = -new Date(ms).getTimezoneOffset();
+  return new Date(ms + ((min == null ? osloMin(ms) : min) - pc) * 60000);
+}
+function stedTime(t, min){ var d = sted(t, min); return d.getHours() + d.getMinutes() / 60; }
+function timerEtter(iso, dato, min){ var t = sted(iso, min); return Math.round((msFra(isoLokal(t)) - msFra(dato)) / DAG) * 24 + t.getHours() + t.getMinutes() / 60; }
 function hendelsesMarkorer(alle){ return HENDELSER.filter(function(h){ return alle || !h.bare; }).map(function(h){ return { x: msFra(h.dato), tekst: h.kort || h.tekst }; }); }
 
 /* ================================================================
@@ -648,8 +660,10 @@ async function last(){
     malVekt: +p.mal_vekt_kg || null, malMidje: +p.mal_midje_cm || null
   };
   if (profil.kjonn === 'kvinne'){ GRENSER.midjeRisiko = 80; GRENSER.midjeBukfedme = 88; }
+  // Kroppsmålinger har ikke egen tidssone, så den hentes fra klokkedøgnet samme dato
+  var sone = {}; svar[4].forEach(function(r){ sone[r.dato] = r.data.utc_min; });
   var kropp = svar[1].map(function(r){
-    var m = { id: r.id, dato: r.dato, x: msFra(r.dato), kilde: r.kilde, tid: r.tid == null ? null : +r.tid };
+    var m = { id: r.id, dato: r.dato, x: msFra(r.dato), kilde: r.kilde, tid: r.tid == null ? null : +sted(+r.tid, sone[r.dato]) };
     ['vekt_kg', 'midje_cm', 'hvilepuls', 'vo2maks', 'kondisjonsalder', 'spo2', 'hrv', 'bt_sys', 'bt_dia', 'bt_puls', 'oks_puls', 'hrv_puls'].forEach(function(f){ m[f] = r[f] == null ? null : +r[f]; });
     ['spist', 'do1', 'do2', 'klaer'].forEach(function(f){ m[f] = r[f]; });
     return m;
@@ -679,7 +693,7 @@ async function last(){
     .map(function(m){ return { x: m.tid || m.x, dato: m.dato, sys: m.bt_sys, dia: m.bt_dia, puls: m.bt_puls }; }).sort(function(a, b){ return a.x - b.x; });
   D.hrv = kropp.filter(function(m){ return m.hrv != null; }).map(function(m){ return { x: m.x, y: m.hrv }; });
   D.bruk = svar[3].map(function(r){ return { x: msFra(r.dato), dato: r.dato, skjerm: r.skjerm_min, kveld: r.kveld_min, opplasinger: r.opplasinger,
-    siste: r.siste_bruk ? timerEtter(r.siste_bruk, r.dato) : null,   // timer etter midnatt; 25 = kl. 01
+    siste: r.siste_bruk ? timerEtter(r.siste_bruk, r.dato, r.utc_min) : null,   // timer etter midnatt; 25 = kl. 01
     samtaler: r.samtaler, samtaleMin: r.samtale_inn_min == null ? null : +r.samtale_inn_min + +r.samtale_ut_min, topp: r.topp_apper || [] }; });
   D.ntnu = kropp.filter(function(m){ return m.vo2maks != null; });
   D.klokke = svar[4].map(function(r){ return Object.assign({ dato: r.dato, x: msFra(r.dato) }, r.data); });
@@ -1211,7 +1225,7 @@ function tegnKlokke(){
     : [bar('Søvn', 'hoved_min', F.blue, function(){ return true; })];
   if (harFaser && !sn.every(medFaser)) sett.push(bar('Søvn uten faser', 'hoved_min', F.teal, function(d){ return !medFaser(d); }));
   sett.forEach(function(ds){ if (ds.label === 'Våken' || ds.label.indexOf('Søvn') === 0) ds.etter = sovnEtter; });
-  function sovnEtter(r){ var o = r.d.sovn; return klokkeTekst(new Date(o.start).getHours() + new Date(o.start).getMinutes() / 60) + '–' + klokkeTekst(new Date(o.slutt).getHours() + new Date(o.slutt).getMinutes() / 60) +
+  function sovnEtter(r){ var o = r.d.sovn; return klokkeTekst(stedTime(o.start, r.d.utc_min)) + '–' + klokkeTekst(stedTime(o.slutt, r.d.utc_min)) +
     ' · sov ' + timerTekst(o.hoved_min) + (o.min > o.hoved_min + 5 ? ' (+ lur ' + timerTekst(o.min - o.hoved_min) + ')' : ''); }
   $('sovn-snitt').textContent = s != null ? 'snitt 7 netter ' + timerTekst(s) : '';
   var xs = sn.length ? { min: Math.max(sn[0].x, sn[sn.length - 1].x - 60 * DAG) - DAG, max: sn[sn.length - 1].x + DAG } : {};
@@ -1220,8 +1234,8 @@ function tegnKlokke(){
   stolpebredde('g-sovn', xs);
 
   // Leggetid og oppvåkning som klokkeslett; leggetid etter midnatt regnes som 24+
-  var legg = sn.map(function(d){ var t = new Date(d.sovn.start); var h = t.getHours() + t.getMinutes() / 60; return { x: d.x, y: h < 15 ? h + 24 : h }; });
-  var opp = sn.map(function(d){ var t = new Date(d.sovn.slutt); return { x: d.x, y: 24 + t.getHours() + t.getMinutes() / 60 }; });
+  var legg = sn.map(function(d){ var h = stedTime(d.sovn.start, d.utc_min); return { x: d.x, y: h < 15 ? h + 24 : h }; });
+  var opp = sn.map(function(d){ return { x: d.x, y: 24 + stedTime(d.sovn.slutt, d.utc_min) }; });
   var sd = function(l){ var m = snitt(l); return l.length > 2 ? Math.sqrt(snitt(l.map(function(v){ return (v - m) * (v - m); }))) : null; };
   var l14 = legg.filter(function(p){ return p.x >= iDag - 14 * DAG; }).map(function(p){ return p.y; });
   $('sovn-tider').textContent = l14.length > 2 ? 'leggetid varierer ±' + Math.round(sd(l14) * 60) + ' min (14 netter)' : '';
@@ -1326,11 +1340,11 @@ function tegnKlokke(){
 
   // Treninger fra klokka, nyeste først; «også i appen» hvis en app-økt startet innen 20 min
   var tr = [];
-  K.forEach(function(d){ (d.treninger || []).forEach(function(t){ tr.push(t); }); });
+  K.forEach(function(d){ (d.treninger || []).forEach(function(t){ tr.push(Object.assign({ utc: d.utc_min }, t)); }); });
   tr.sort(function(a, b){ return b.start - a.start; });
   $('klokke-treninger').innerHTML = tr.slice(0, 40).map(function(t){
     var app = D.okter.some(function(b){ return Math.abs(b.o.start - t.start) < 20 * 60000; });
-    return '<tr><td class="v">' + dato(t.start) + ' ' + klokkeTekst(new Date(t.start).getHours() + new Date(t.start).getMinutes() / 60) + '</td><td class="v">' + (TRENINGSTYPE[t.type] || 'Type ' + t.type) +
+    return '<tr><td class="v">' + dato(sted(t.start, t.utc)) + ' ' + klokkeTekst(stedTime(t.start, t.utc)) + '</td><td class="v">' + (TRENINGSTYPE[t.type] || 'Type ' + t.type) +
       '</td><td>' + t.min + ' min</td><td class="v">' + (app ? '✓' : '') + '</td><td class="v gra">' + esc(t.tittel || '') + '</td></tr>';
   }).join('') || '<tr><td class="v gra" colspan="5">Ingen treninger fra klokka ennå (krever tilgang til trening i Health Connect).</td></tr>';
   var apper = {};
@@ -1466,7 +1480,7 @@ window.addEventListener('storage', function(e){
 async function vis(){
   aktivKonto = kontoFra(localStorage.getItem(SESJON));
   await last();
-  $('innlogging').hidden = true; $('faner').hidden = false; $('logg-ut').hidden = false;
+  $('innlogging').hidden = true; $('faner').hidden = false; $('logg-ut').hidden = false; $('kopi').hidden = false;
   var f = 'oversikt'; try { f = localStorage.getItem(FANE) || f; } catch(e) {}
   visFane(f);
   tegnAlt();
@@ -1481,6 +1495,20 @@ $('st-dato').value = $('ntnu-dato').value;
 $('fane-styrke').addEventListener('input', function(){ try { localStorage.setItem(ST_KLADD, JSON.stringify(stLesSkjema())); } catch(e) {} });
 $('st-lagre').addEventListener('click', lagreStyrke);
 $('ntnu-lagre').addEventListener('click', function(){ lagreNtnu().catch(function(e){ alert(e.message); }); });
+// Kopi av alle tabellene som én fil på maskinen (helsedata: legges ikke i git eller på nettet)
+$('kopi').addEventListener('click', async function(){
+  var k = this; k.disabled = true; k.textContent = 'Henter …';
+  try {
+    var navn = { trening_okt: 'id', trening_kroppsmaal: 'id', trening_oppsett: 'user_id', trening_bruk: 'dato', trening_klokke: 'dato', trening_styrke: 'id' }, ut = { laget: new Date().toISOString(), tabeller: {} };
+    var liste = Object.keys(navn), svar = await Promise.all(liste.map(function(t){ return hentAlle(t + '?select=*&order=' + navn[t] + '.asc'); }));
+    liste.forEach(function(t, i){ ut.tabeller[t] = svar[i]; });
+    var a = document.createElement('a'), u = URL.createObjectURL(new Blob([JSON.stringify(ut)], { type: 'application/json' }));
+    a.href = u; a.download = 'treningskopi-' + isoLokal(new Date()) + '.json'; a.click();
+    setTimeout(function(){ URL.revokeObjectURL(u); }, 10000);
+    k.textContent = 'Lastet ned ✓';
+  } catch(e){ k.textContent = 'Last ned kopi'; alert('Kopien ble ikke laget: ' + e.message); }
+  finally { k.disabled = false; }
+});
 $('logg-inn').addEventListener('click', async function(){
   $('melding').textContent = 'Logger inn …';
   try {
