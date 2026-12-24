@@ -11,7 +11,7 @@
   (kopi i eget offentlig repo, se CLAUDE.md). Ingen data i fila — alt hentes etter innlogging,
   og RLS gjør at bare eieren ser sine rader.
 
-  Faner: Oversikt (innsikt, helsestatus, aktivitet per uke) · Kondisjon · Kropp · Økter
+  Faner: Oversikt (innsikt, helsestatus, aktivitet per uke) · Kondisjon · Kropp · Hverdag · Økter · Styrke
   Grenseverdier: Helsedirektoratet (aktivitet, KMI, bukfedme), WHO/IDF (midje 94), ACSM (pulssoner), se GRENSER under.
 -->
 <!-- CSP: et innskutt skript kan ikke sende data andre steder enn Supabase. Innebygd skript er tillatt (siden er ett dokument). -->
@@ -98,6 +98,16 @@ button.lenke{background:none;border:none;color:var(--soft);cursor:pointer;paddin
 .innlogging{max-width:360px;display:grid;gap:10px;margin:40px auto}
 .skjema{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
 .skjema label{display:grid;gap:3px;font-size:.82rem;color:var(--faint)}
+.st-rad{display:grid;grid-template-columns:minmax(0,1fr) 84px 124px;gap:8px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.st-rad small{display:block;color:var(--faint);font-size:.82rem}
+.st-rad input{width:100%;height:44px;text-align:center}
+.st-bunn{display:grid;grid-template-columns:160px minmax(0,1fr) auto;gap:8px;margin-top:14px}
+.st-bunn input,.st-bunn button{height:44px}
+.st-okt{padding:10px 0;border-bottom:1px solid var(--line);color:var(--soft);font-size:.92rem}
+.st-okt b{color:var(--ink)}
+#fane-styrke .kort{max-width:760px}
+.st-rad.uten{grid-template-columns:1fr}
+@media (max-width:520px){.st-rad{grid-template-columns:minmax(0,1fr) 62px 92px;gap:6px}.st-rad input{padding:7px 4px}.st-bunn{grid-template-columns:minmax(0,1fr) auto}.st-bunn #st-notat{grid-column:1/-1;grid-row:1}}
 .stor{font-size:2rem;font-weight:700;font-variant-numeric:tabular-nums}
 a{color:var(--blue)}
 [hidden]{display:none !important}
@@ -113,6 +123,7 @@ a{color:var(--blue)}
       <button data-fane="kropp">Kropp</button>
       <button data-fane="hverdag">Hverdag</button>
       <button data-fane="okter">Økter</button>
+      <button data-fane="styrke">Styrke</button>
     </nav>
     <div class="hoyre"><span id="hentet"></span><button class="lenke" id="logg-ut" hidden>Logg ut</button></div>
   </header>
@@ -247,6 +258,22 @@ a{color:var(--blue)}
       </table>
       <div class="merknad" id="datakvalitet"></div>
     </div>
+  </section>
+
+  <!-- ============ STYRKE: finnes bare her, ikke i appen ============ -->
+  <section class="fane" id="fane-styrke">
+    <div class="kort">
+      <h3>Styrkeprogram <span id="st-siste"></span></h3>
+      <div class="st-liste" id="st-liste"></div>
+      <div class="st-bunn">
+        <input id="st-dato" type="date" aria-label="Dato for styrkeøkta">
+        <input id="st-notat" placeholder="Notat" aria-label="Notat til styrkeøkta">
+        <button class="hoved" id="st-lagre">Lagre økt</button>
+      </div>
+      <div class="merknad" id="st-melding" aria-live="polite">Fyll inn det du løftet. Tallene ligger i denne nettleseren til du trykker Lagre.</div>
+    </div>
+    <h2>Styrkeøkter</h2>
+    <div class="kort" id="st-okter"></div>
   </section>
 </main>
 
@@ -598,14 +625,18 @@ function hendelsesMarkorer(alle){ return HENDELSER.filter(function(h){ return al
 /* ================================================================
    Hent og beregn
    ================================================================ */
+var styrkeFeil = null, STYRKE = [];   // rader fra trening_styrke: 'program' og én per økt
 async function last(){
+  styrkeFeil = null;
   var svar = await Promise.all([
     hentAlle('trening_okt?select=data&slettet=eq.false&order=start.asc,id.asc'),
     hentAlle('trening_kroppsmaal?select=*&slettet=eq.false&order=dato.asc,id.asc'),
     rest('GET', 'trening_oppsett?select=data'),
     hentAlle('trening_bruk?select=*&order=dato.asc').catch(function(e){ console.warn('Mobilbruk:', e.message); brukFeil = e.message; return []; }),
-    hentAlle('trening_klokke?select=dato,data&order=dato.asc').catch(function(e){ console.warn('Klokkedata:', e.message); klokkeFeil = e.message; return []; })
+    hentAlle('trening_klokke?select=dato,data&order=dato.asc').catch(function(e){ console.warn('Klokkedata:', e.message); klokkeFeil = e.message; return []; }),
+    hentAlle('trening_styrke?select=id,dato,data&slettet=eq.false&order=id.asc').catch(function(e){ console.warn('Styrke:', e.message); styrkeFeil = e.message; return []; })
   ]);
+  STYRKE = svar[5];
   var oppsett = svar[2][0] ? svar[2][0].data : {};
   var p = oppsett.profil || {};
   var alder = alderFra(p.fodselsdato);
@@ -1348,7 +1379,7 @@ function tegnAlt(){
   function kort(navn, f){ try { f(); } catch(e){ console.error(navn, e); feil.push(navn + ' (' + e.message + ')'); } }
   if (D.okter.length){ kort('Nøkkeltall', tegnNokkel); kort('Innsikt', tegnInnsikt); kort('Målere', tegnMalere); kort('Uker', tegnUker); }
   else $('innsikt').innerHTML = '<li>Ingen økter ennå.</li>';
-  kort('Kondisjon', tegnKondisjon); kort('Kropp', tegnKropp); kort('Hverdag', tegnKlokke);
+  kort('Kondisjon', tegnKondisjon); kort('Kropp', tegnKropp); kort('Hverdag', tegnKlokke); kort('Styrke', tegnStyrke);
   if (D.okter.length){
     kort('Økt mot økt', function(){ fyllSammenligningsvalg(); tegnSammenligning(); });
     kort('Rekorder', tegnRekorder); kort('Tabell', tegnTabell);
@@ -1356,6 +1387,59 @@ function tegnAlt(){
   $('hentet').textContent = D.okter.length + ' økter · hentet ' + new Date().toLocaleTimeString('nb-NO', { hour: '2-digit', minute: '2-digit' }) +
     (feil.length ? ' · feil i ' + feil.join(', ') : '');
 }
+/* ================================================================
+   Styrke: program og logg. Utfylte felt ligger som kladd i nettleseren til økta er lagret.
+   ================================================================ */
+var ST_KLADD = 'trening-styrke-kladd-v1';
+function stOkter(){ return STYRKE.filter(function(r){ return r.id !== 'program'; }).sort(function(a, b){ return a.dato < b.dato ? 1 : -1; }); }
+function stProgram(){ var p = STYRKE.filter(function(r){ return r.id === 'program'; })[0]; return p && p.data.ovelser || []; }
+function stTekst(s){ return [s.kg ? s.kg + ' kg' : '', s.reps || ''].filter(Boolean).join(' × '); }
+function stLesSkjema(){
+  var sett = {};
+  document.querySelectorAll('#st-liste .st-rad').forEach(function(r){
+    var f = r.querySelectorAll('input'); if (!f.length) return;
+    var kg = f[0].value.trim(), reps = f[1].value.trim();
+    if (kg || reps) sett[r.dataset.id] = { kg: kg, reps: reps };
+  });
+  return { sett: sett, notat: $('st-notat').value.trim() };
+}
+function tegnStyrke(){
+  var okter = stOkter(), kladd = {};
+  try { kladd = JSON.parse(localStorage.getItem(ST_KLADD)) || {}; } catch(e) {}
+  var ks = kladd.sett || {};
+  $('st-siste').textContent = okter.length ? 'sist ' + okter[0].dato.split('-').reverse().join('.') : '';
+  $('st-liste').innerHTML = stProgram().map(function(o){
+    var f = okter.filter(function(k){ return (k.data.sett || {})[o.id]; })[0], k = ks[o.id] || {};
+    return '<div class="st-rad' + (o.utenTall ? ' uten' : '') + '" data-id="' + esc(o.id) + '"><div>' + esc(o.navn) + (o.forslag ? ' <span class="merke">forslag</span>' : '') +
+      '<small>' + esc(o.plan) + (f ? ' · sist ' + esc(stTekst(f.data.sett[o.id])) : '') + '</small></div>' + (o.utenTall ? '</div>' :
+      '<input inputmode="decimal" placeholder="kg" aria-label="' + esc(o.navn) + ', kg" value="' + esc(k.kg) + '">' +
+      '<input placeholder="reps" aria-label="' + esc(o.navn) + ', repetisjoner" value="' + esc(k.reps) + '"></div>');
+  }).join('') || '<div class="merknad">' + (styrkeFeil ? 'Fikk ikke hentet programmet: ' + esc(styrkeFeil) : 'Programmet er ikke lagt inn.') + '</div>';
+  $('st-notat').value = kladd.notat || '';
+  var navn = {}; stProgram().forEach(function(o){ navn[o.id] = o.navn; });
+  $('st-okter').innerHTML = okter.map(function(k){
+    var s = k.data.sett || {};
+    return '<div class="st-okt"><b>' + esc(k.dato.split('-').reverse().join('.')) + '</b> · ' + Object.keys(s).map(function(id){
+      return esc(navn[id] || id) + ' ' + esc(stTekst(s[id])); }).join(' · ') + (k.data.notat ? '<br>' + esc(k.data.notat) : '') + '</div>';
+  }).join('') || '<div class="merknad">Ingen styrkeøkter ennå.</div>';
+}
+async function lagreStyrke(){
+  var d = $('st-dato').value, data = stLesSkjema();
+  if (!d){ alert('Velg dato.'); return; }
+  if (!Object.keys(data.sett).length){ alert('Fyll inn minst én øvelse.'); return; }
+  if (stOkter().some(function(k){ return k.dato === d; }) && !confirm('Det finnes allerede en styrkeøkt for ' + d + '. Erstatte den?')) return;
+  $('st-lagre').disabled = true;
+  try {
+    await rest('POST', 'trening_styrke?on_conflict=user_id,id', [{ id: 'okt-' + d, dato: d, data: data, endret: Date.now(), slettet: false }],
+      { Prefer: 'resolution=merge-duplicates,return=minimal' });
+    localStorage.removeItem(ST_KLADD);
+    STYRKE = STYRKE.filter(function(r){ return r.id !== 'okt-' + d; }).concat([{ id: 'okt-' + d, dato: d, data: data }]);
+    tegnStyrke();
+    $('st-melding').textContent = 'Lagret ✓';
+  } catch(e){ $('st-melding').textContent = 'Ikke lagret: ' + e.message + '. Tallene står fortsatt i feltene.'; }
+  finally { $('st-lagre').disabled = false; }
+}
+
 function visFane(navn){
   document.querySelectorAll('.fane').forEach(function(s){ s.classList.toggle('aktiv', s.id === 'fane-' + navn); });
   document.querySelectorAll('#faner button').forEach(function(b){
@@ -1393,6 +1477,9 @@ $('velg-r').addEventListener('change', tegnKondisjon);
 $('sml-a').addEventListener('change', tegnSammenligning);
 $('sml-b').addEventListener('change', tegnSammenligning);
 $('ntnu-dato').value = (function(){ var d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); })();
+$('st-dato').value = $('ntnu-dato').value;
+$('fane-styrke').addEventListener('input', function(){ try { localStorage.setItem(ST_KLADD, JSON.stringify(stLesSkjema())); } catch(e) {} });
+$('st-lagre').addEventListener('click', lagreStyrke);
 $('ntnu-lagre').addEventListener('click', function(){ lagreNtnu().catch(function(e){ alert(e.message); }); });
 $('logg-inn').addEventListener('click', async function(){
   $('melding').textContent = 'Logger inn …';
@@ -1406,7 +1493,7 @@ $('passord').addEventListener('keydown', function(e){ if (e.key === 'Enter') $('
 // Utlogging sletter lokalt med en gang og venter ikke på nettet. Serveren får beskjed om å tilbakekalle sesjonen (bare denne nettleseren).
 $('logg-ut').addEventListener('click', function(){
   var s = JSON.parse(localStorage.getItem(SESJON) || 'null');
-  localStorage.removeItem(SESJON);
+  localStorage.removeItem(SESJON); localStorage.removeItem(ST_KLADD);
   if (s) fetch(URL_ + '/auth/v1/logout?scope=local', { method: 'POST', keepalive: true, headers: { apikey: NOKKEL, Authorization: 'Bearer ' + s.access_token } }).catch(function(){});
   location.reload();
 });
