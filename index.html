@@ -57,6 +57,7 @@ h3 span{color:var(--faint);font-size:.85rem;font-weight:400}
 .ov{display:grid;grid-template-columns:7fr 5fr;gap:var(--gap);align-items:start}
 .ov .full{grid-column:1/-1}
 @media (max-width:1100px){.ov{grid-template-columns:1fr}}
+@media (min-width:901px){.nokkel.tre{grid-template-columns:repeat(3,1fr)}}
 @media (max-width:900px){.nokkel{grid-template-columns:repeat(2,1fr)}}
 .kort.tomt .graf{height:110px} .kort.tomt{opacity:.75} .kort.tomt .merknad{display:none}
 .rutenett{display:grid;gap:14px}
@@ -224,7 +225,7 @@ a{color:var(--blue)}
       <div class="kort"><h3>Skritt <span id="skritt-snitt"></span></h3><div class="graf"><canvas id="g-skritt"></canvas></div>
         <div class="merknad">Stiplet = 8000 skritt; det finnes ingen norsk skrittanbefaling. 7000 skritt gir om lag halvert dødelighet mot 2000 (Ding m.fl., Lancet Public Health 2025); for under 60 år flater gevinsten ut ved 8000–10 000 (Paluch m.fl. 2022). Dagen i dag er ikke ferdig.</div></div>
       <div class="kort"><h3>Oksygen og pust om natta <span id="spo2-siste"></span></h3><div class="graf"><canvas id="g-spo2natt"></canvas></div>
-        <div class="merknad">SpO₂ snitt og laveste måling per døgn (venstre akse), pust per minutt (høyre akse). Klokka gir ofte bare ett tall per natt, så et enkelt fall kan mangle. Laveste under 90 % flere netter i uka (kortet blir gult ved 3 av 7) kan være verdt å nevne for fastlegen, særlig ved snorking eller dagtretthet (søvnapné). Klokkemålinger er mindre nøyaktige enn et medisinsk oksymeter.</div></div>
+        <div class="merknad">SpO₂ snitt og laveste måling per døgn (venstre akse). Pust per minutt vises på høyre akse når klokka leverer det. Klokka gir ofte bare ett tall per natt, så et enkelt fall kan mangle. Laveste under 90 % flere netter i uka (kortet blir gult ved 3 av 7) kan være verdt å nevne for fastlegen, særlig ved snorking eller dagtretthet (søvnapné). Klokkemålinger er mindre nøyaktige enn et medisinsk oksymeter.</div></div>
       <div class="kort"><h3>HRV og hvilepuls fra klokka <span id="hrv-klokke"></span></h3><div class="graf"><canvas id="g-hrvklokke"></canvas></div>
         <div class="merknad">Klokkas egne tall fra Samsung Health. HRV (venstre) svinger mye fra natt til natt — se på trenden. Hvilepuls (høyre) som synker over uker er et godt formtegn.</div></div>
       <div class="kort"><h3>Puls hele døgnet <span id="puls-dogn"></span></h3><div class="graf"><canvas id="g-pulsdogn"></canvas></div>
@@ -584,7 +585,9 @@ function graf(id, type, datasett, valg){
   if (valg && valg.y2) cfg.options.scales.y2 = valg.y2;
   // Ingen punkter: vis siste 60 dager og en tekst i stedet for en tom akse fra 1970, uten y-tall («1, 1, 0, 0»)
   var tom = datasett.every(function(ds){ return !ds.data.length; }), kort = $(id).closest('.kort');
-  if (kort) kort.classList.toggle('tomt', tom);
+  if (kort && SKJUL_TOMME.indexOf(id) >= 0) kort.hidden = tom;
+  else if (id === 'g-vo2') $(id).closest('.graf').hidden = tom;   // skjemaet over grafen skal stå
+  else if (kort) kort.classList.toggle('tomt', tom);
   if (tom){
     Object.assign(cfg.options.scales.x, { min: Date.now() - 60 * DAG, max: Date.now() });
     cfg.options.scales.y.ticks = { display: false }; cfg.options.scales.y.grid = { display: false };
@@ -594,6 +597,9 @@ function graf(id, type, datasett, valg){
   grafer[id] = new Chart($(id), cfg);
   return grafer[id];
 }
+// Klokkedata som kanskje aldri kommer. Kortene dukker opp av seg selv når det finnes tall.
+// Andre tomme grafer vises, for teksten i dem sier hva som mangler.
+var SKJUL_TOMME = ['g-hrvklokke', 'g-hud', 'g-sammensetning'];
 function punkt(etikett, data, farge, ekstra){
   return Object.assign({ label: etikett, data: data, borderColor: farge, backgroundColor: farge, pointRadius: 3, pointHoverRadius: 5.5,
     pointHoverBorderWidth: 2, pointHoverBorderColor: F.panel, showLine: false }, ekstra);
@@ -1173,7 +1179,7 @@ function tegnTabell(){
       '</td><td' + (o.kcal_ca ? ' class="ca" title="omtrentlig"' : '') + '>' + k(o.kcal, 1) + sp(o, 'kcal') + '</td><td' + (b.kcalSammenlign ? '' : ' class="gra" title="før vekt ble lagt inn i maskinen"') + '>' + k(b.kpm, 1) + sp(o, 'kcal', 'varighet_s') +
       '</td><td>' + f3 + '</td><td>' + puls + '</td><td>' + k(b.rPuls[14]) + '</td><td>' + k(b.hrr1) +
       '</td><td class="v"><span class="merke ' + esc(kilde) + '">' + esc(kilde) + '</span>' + (o.lesing ? ' <span class="merke" title="lest fra bilde">📷</span>' : '') +
-      '</td><td class="notat">' + esc([o.mal_navn, { kunne_fortsatt: 'Kunne fortsatt', passe: 'Passe ferdig', helt_ferdig: 'Helt ferdig' }[o.overskudd], o.notat].filter(Boolean).join(' · ')) + '</td></tr>';
+      '</td><td class="notat">' + esc([o.mal_navn, { kunne_fortsatt: 'Kunne fortsatt', passe: 'Passe ferdig', helt_ferdig: 'Helt ferdig' }[o.overskudd], o.opplevd ? 'opplevd ' + o.opplevd + ' av 10' : null, o.notat].filter(Boolean).join(' · ')) + '</td></tr>';
   }).join('');
   $('datakvalitet').innerHTML = 'Gul kcal = omtrentlig. Grå kcal/min = ikke sammenlignbar (før vekt/alder i maskinen). ~puls = fra pulsobservasjon i loggen, ikke målt kurve. ? = usikker bildeavlesning som ikke er rettet eller bekreftet i appen, og teller ikke i rekorder. (app) = appens tid, konsolltid mangler. Puls R14 bruker motstand fra programmet, ikke målt motstand. ' +
     'Hendelser: ' + HENDELSER.map(function(h){ return dato(msFra(h.dato)) + ' ' + h.tekst; }).join(' · ') + '.';
@@ -1214,7 +1220,8 @@ function tegnKlokke(){
   var lavSpo = siste(7, function(d){ return d.spo2_min; }).filter(function(v){ return v < 90; }).length;
   nk(lavSpo >= 3 ? 'warn' : '', 'SpO₂ om natta', spo ? k(spo.spo2_snitt, 1) : '–', spo ? ' %' : '', spo ? (spo.spo2_min == null || spo.spo2_min === spo.spo2_snitt ? 'én måling (' : 'laveste ' + k(spo.spo2_min) + ' % (') + kd(spo.x) + ')' : 'ingen målinger');
   var h = snitt(hrv7);
-  nk('', 'HRV fra klokka', h == null ? '–' : k(h), h == null ? '' : ' ms', h == null ? 'ingen målinger' : 'snitt 7 døgn');
+  if (h != null) nk('', 'HRV fra klokka', k(h), ' ms', 'snitt 7 døgn');
+  $('nokkel-klokke').classList.toggle('tre', h == null);
   $('nokkel-klokke').innerHTML = ut.join('');
 
   // Søvn i faser (timer), stablet
@@ -1265,10 +1272,10 @@ function tegnKlokke(){
   $('spo2-siste').textContent = spo ? 'siste ' + k(spo.spo2_snitt, 1) + ' %' : '';
   var xo = xRamme(sp.concat(pu));
   graf('g-spo2natt', 'scatter', [linje('SpO₂ snitt', sp.map(function(d){ return { x: d.x, y: d.spo2_snitt }; }), F.blue, { pointRadius: 3, tekst: function(y){ return k(y, 1) + ' %'; } }),
-      punkt('SpO₂ laveste', sp.filter(function(d){ return d.spo2_min != null; }).map(function(d){ return { x: d.x, y: d.spo2_min }; }), F.red, { tekst: function(y){ return k(y) + ' %'; } }),
-      linje('Pust', pu.map(function(d){ return { x: d.x, y: d.respirasjon }; }), F.teal, { pointRadius: 2, yAxisID: 'y2', tekst: function(y){ return k(y, 1) + ' /min'; } })],
+      punkt('SpO₂ laveste', sp.filter(function(d){ return d.spo2_min != null; }).map(function(d){ return { x: d.x, y: d.spo2_min }; }), F.red, { tekst: function(y){ return k(y) + ' %'; } })].concat(!pu.length ? [] : [
+      linje('Pust', pu.map(function(d){ return { x: d.x, y: d.respirasjon }; }), F.teal, { pointRadius: 2, yAxisID: 'y2', tekst: function(y){ return k(y, 1) + ' /min'; } })]),
     { x: xo, y: { suggestedMin: 88, suggestedMax: 100 }, tom: 'Gi tilgang til oksygen og pust i Health Connect',
-      y2: { position: 'right', grid: { display: false }, suggestedMin: 10, suggestedMax: 20, ticks: { callback: function(v){ return v + '/min'; } } },
+      y2: pu.length ? { position: 'right', grid: { display: false }, suggestedMin: 10, suggestedMax: 20, ticks: { callback: function(v){ return v + '/min'; } } } : null,
       referanser: { linjer: [{ y: 90, tekst: '90 %', farge: F.warn, venstre: true }] } });
 
   // HRV og hvilepuls fra klokka
