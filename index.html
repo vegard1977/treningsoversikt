@@ -105,14 +105,15 @@ button.lenke{background:none;border:none;color:var(--soft);cursor:pointer;paddin
 .st-rad input:not([type=checkbox]){width:100%;height:44px;text-align:center}
 .st-navn{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}.st-navn input{flex:none;width:22px;height:22px;margin:0;accent-color:var(--ok)}
 .st-rad.av .st-navn>span,.st-rad.av input:not([type=checkbox]){opacity:.45}
-.st-bunn{display:grid;grid-template-columns:160px minmax(0,1fr) auto;gap:8px;margin-top:14px}
+.st-min{display:flex;align-items:center;gap:6px;color:var(--faint);font-size:.9rem}.st-min input{width:56px;text-align:center}
+.st-bunn{display:grid;grid-template-columns:160px auto minmax(0,1fr) auto;gap:8px;margin-top:14px}
 .st-bunn input,.st-bunn button{height:44px}
 .st-okt{padding:10px 0;border-bottom:1px solid var(--line);color:var(--soft);font-size:.92rem}
 .st-okt b{color:var(--ink)}.st-okt summary{cursor:pointer}
 #fane-styrke .kort{max-width:760px}#fane-styrke .kort+.kort{margin-top:var(--gap)}
 .st-rad.uten{grid-template-columns:1fr}
 .st-rad.hode{padding:0 0 4px;color:var(--faint);font-size:.82rem;text-align:center}
-@media (max-width:520px){.st-rad{grid-template-columns:minmax(0,1fr) 58px 50px 58px;gap:6px}.st-rad input:not([type=checkbox]){padding:7px 4px}.st-bunn{grid-template-columns:minmax(0,1fr) auto}.st-bunn #st-notat{grid-column:1/-1;grid-row:1}}
+@media (max-width:520px){.st-rad{grid-template-columns:minmax(0,1fr) 58px 50px 58px;gap:6px}.st-rad input:not([type=checkbox]){padding:7px 4px}.st-bunn{grid-template-columns:minmax(0,1fr) auto auto}.st-bunn #st-notat{grid-column:1/-1;grid-row:1}}
 .stor{font-size:2rem;font-weight:700;font-variant-numeric:tabular-nums}
 a{color:var(--blue)}
 [hidden]{display:none !important}
@@ -151,7 +152,7 @@ a{color:var(--blue)}
         <div class="graf"><canvas id="g-uker"></canvas></div>
         <div class="merknad">Helsedirektoratet: 150–300 min moderat eller 75–150 min høy intensitet per uke — ett minutt høy teller som to moderate.
           Helsedirektoratet beskriver intensitet ut fra pusten (moderat: litt andpusten, høy: kraftig andpusten); appen bruker pulsen som stedfortreder (moderat 64–76 %, høy ≥ 77 % av makspuls, ACSM). Økter uten pulskurve er anslått fra pulsobservasjoner, ellers regnet som moderat. Lys blå er moderat tid uten målt puls.
-          Rådet om styrke minst 2 dager i uka er ikke med i minuttene. Styrkeøkter ligger under Styrke.</div>
+          Lilla er styrke (lysere = lagt inn automatisk). Den ligger øverst i søylen, men er ikke med i tallet mot 150: styrke minst 2 dager i uka er et eget råd.</div>
       </div>
       <div class="kort"><h3>Helsestatus <span>▼ nå · ┆ mål</span></h3><div id="malere"></div>
         <div class="merknad">Mot Helsedirektoratets råd.</div></div>
@@ -263,6 +264,7 @@ a{color:var(--blue)}
       <div class="st-liste" id="st-liste"></div>
       <div class="st-bunn">
         <input id="st-dato" type="date" aria-label="Dato for styrkeøkta">
+        <label class="st-min"><input id="st-min" inputmode="numeric" placeholder="–" aria-label="Varighet i minutter">min</label>
         <input id="st-notat" placeholder="Notat" aria-label="Notat til styrkeøkta">
         <button class="hoved" id="st-lagre">Lagre økt</button>
       </div>
@@ -787,12 +789,17 @@ async function last(){
 function lagUker(okter){
   var na = ukeStart(Date.now()), uker = [];
   // Midt i uka før ukeStart, så sommertid (23/25-timers døgn) ikke flytter mandagen
-  for (var i = 11; i >= 0; i--){ var s = ukeStart(na - i * UKE + 3 * DAG); uker.push({ start: s, nr: ukeNr(s), min: 0, ekv: 0, mod: 0, hoy: 0, okter: 0, anslagMod: 0, anslagMin: 0 }); }
+  for (var i = 11; i >= 0; i--){ var s = ukeStart(na - i * UKE + 3 * DAG); uker.push({ start: s, nr: ukeNr(s), min: 0, ekv: 0, mod: 0, hoy: 0, okter: 0, anslagMod: 0, anslagMin: 0, styrke: 0, styrkeAuto: false }); }
   okter.forEach(function(b){
     var u = uker.filter(function(x){ return x.start === ukeStart(b.x); })[0];
     if (!u) return;
     u.min += b.aktivMin; u.mod += b.modMin; u.hoy += b.hoyMin; u.ekv += b.ekv; u.okter++;
     u.anslagMod += b.anslagMod; u.anslagMin += b.anslagMin;
+  });
+  // Styrke vises for seg og er ikke med i ekv: rådet om styrke er et eget råd ved siden av 150–300 min
+  stOkter().forEach(function(q){
+    var u = uker.filter(function(x){ return x.start === ukeStart(msFra(q.dato)); })[0], m = parseFloat(q.data.min);
+    if (u && m > 0){ u.styrke += m; u.styrkeAuto = u.styrkeAuto || !!q.data.auto; }
   });
   return uker;
 }
@@ -861,7 +868,7 @@ function tegnInnsikt(){
   var rekke = rekkeUker();
   function anslagTekst(u){ return u.anslagMin >= 1 ? ' ' + Math.round(u.anslagMin) + ' av minuttene er anslått uten pulskurve.' : ''; }
   legg(forrige.ekv >= GRENSER.ukeMin ? 'ok' : 'warn', 'Forrige uke: ' + Math.round(forrige.min) + ' min trening = ' + Math.round(forrige.ekv) +
-    ' moderat-ekvivalenter (anbefalt 150–300)' + (rekke > 1 ? '. ' + rekke + ' uker på rad innenfor anbefalingen.' : '.') + anslagTekst(forrige));
+    ' moderat-ekvivalenter (anbefalt 150–300)' + (rekke > 1 ? '. ' + rekke + ' uker på rad innenfor anbefalingen.' : '.') + anslagTekst(forrige) + (forrige.styrke ? ' I tillegg ' + Math.round(forrige.styrke) + ' min styrke.' : ''));
   // Vekt
   var T = D.vektTrend;
   if (T){
@@ -942,7 +949,9 @@ function tegnUker(){
   graf('g-uker', 'bar', [
     { label: 'Moderat, målt (min)', data: U.map(function(u){ return { x: u.start, y: Math.round(u.mod - u.anslagMod) }; }), backgroundColor: F.blue, stack: 's', barPercentage: .9, categoryPercentage: .9 },
     { label: 'Moderat, anslått (min)', data: U.map(function(u){ return { x: u.start, y: Math.round(u.anslagMod) }; }), backgroundColor: F.blue + '66', stack: 's', barPercentage: .9, categoryPercentage: .9 },
-    { label: 'Høy intensitet (teller ×2)', data: U.map(function(u){ return { x: u.start, y: Math.round(2 * u.hoy) }; }), backgroundColor: F.orange, stack: 's', barPercentage: .9, categoryPercentage: .9 }
+    { label: 'Høy intensitet (teller ×2)', data: U.map(function(u){ return { x: u.start, y: Math.round(2 * u.hoy) }; }), backgroundColor: F.orange, stack: 's', barPercentage: .9, categoryPercentage: .9 },
+    { label: 'Styrke (i tillegg)', data: U.map(function(u){ return { x: u.start, y: u.styrke, auto: u.styrkeAuto }; }), backgroundColor: U.map(function(u){ return u.styrkeAuto ? F.lilla + '88' : F.lilla; }), stack: 's', barPercentage: .9, categoryPercentage: .9,
+      etter: function(p){ return p.auto && p.y ? 'lagt inn automatisk' : ''; } }
   ], {
     xTekst: navn, enhet: 'min',
     x: { type: 'linear', stacked: true, offset: true, min: U[0].start - UKE / 2, max: U[U.length - 1].start + UKE / 2, ticks: { autoSkip: true, maxTicksLimit: 12, callback: navn },
@@ -1410,7 +1419,7 @@ function tegnNokkel(){
   function nk(tone, navn, tall, enhet, under, underTone){
     ut.push('<div class="nk ' + tone + '"><small>' + navn + '</small><b>' + tall + '<span>' + enhet + '</span></b><em class="' + (underTone || '') + '">' + under + '</em></div>');
   }
-  nk(denne.ekv >= GRENSER.ukeMin ? 'ok' : '', 'Denne uka', Math.round(denne.ekv), ' / 150 min', forrige ? 'forrige ' + Math.round(forrige.ekv) : '');
+  nk(denne.ekv >= GRENSER.ukeMin ? 'ok' : '', 'Denne uka', Math.round(denne.ekv), ' / 150 min', (denne.styrke ? '+ ' + Math.round(denne.styrke) + ' min styrke · ' : '') + (forrige ? 'forrige ' + Math.round(forrige.ekv) + (forrige.styrke ? ' + ' + Math.round(forrige.styrke) + ' styrke' : '') : ''));
   if (T) nk(vektTone(T), 'Vekt', k(D.naVekt.y, 1), ' kg', (T.hold ? 'hold vekta' : 'ca. ' + fortegn(T.perUke, 1) + ' kg/uke') + ' · ' + kd(D.naVekt.x), vektTone(T));
   else if (D.naVekt) nk('', 'Vekt', k(D.naVekt.y, 1), ' kg', kd(D.naVekt.x));
   else nk('', 'Vekt', '–', '', 'ingen veiinger');
@@ -1462,7 +1471,7 @@ function stLesSkjema(alt){
     sett[r.dataset.id] = { kg: v[0], serier: v[1], reps: v[2] };
     if (alt) sett[r.dataset.id].gjort = hake.checked;
   });
-  return { sett: sett, notat: $('st-notat').value.trim() };
+  return { sett: sett, notat: $('st-notat').value.trim(), min: $('st-min').value.trim() };
 }
 // 0 serier eller 0 reps betyr at øvelsen ikke ble gjort
 function stGjort(s){ return !!s && s.serier !== '0' && s.reps !== '0'; }
@@ -1491,11 +1500,12 @@ function tegnStyrke(){
       felt('kg', v.kg, 'decimal') + felt('serier', v.serier, 'numeric') + felt('repetisjoner', v.reps, 'decimal') + '</div>';
   }).join('') || '<div class="merknad">' + (styrkeFeil ? 'Fikk ikke hentet programmet: ' + esc(styrkeFeil) : 'Programmet er ikke lagt inn.') + '</div>';
   $('st-notat').value = vis.notat || '';
+  $('st-min').value = vis.min != null ? vis.min : (okter.filter(function(k){ return k !== denne && k.data.min; })[0] || { data: {} }).data.min || '';
   var navn = {}; prog.forEach(function(o){ navn[o.id] = o.navn; });
   $('st-okter').innerHTML = okter.map(function(k){
     var s = k.data.sett || {}, ider = prog.map(function(o){ return o.id; }).filter(function(id){ return s[id]; });
     ider = ider.concat(Object.keys(s).filter(function(id){ return ider.indexOf(id) < 0; }));
-    var dag = '<b>' + esc(k.dato.split('-').reverse().join('.')) + '</b>';
+    var dag = '<b>' + esc(k.dato.split('-').reverse().join('.')) + '</b>' + (k.data.min ? ' · ' + esc(k.data.min) + ' min' : '');
     if (k.data.auto) return '<details class="st-okt"><summary>' + dag + ' <span class="merke">auto</span> ' + ider.length + ' øvelser, antatte tall</summary>' + ider.map(function(id){
       return esc(navn[id] || id) + ': ' + esc(stTekst(s[id])); }).join('<br>') + '</details>';
     return '<div class="st-okt">' + dag + ider.map(function(id){
@@ -1524,7 +1534,8 @@ async function lagreStyrke(){
       { Prefer: 'resolution=merge-duplicates,return=minimal' });
     localStorage.removeItem(ST_KLADD);
     STYRKE = STYRKE.filter(function(r){ return r.id !== 'okt-' + d; }).concat([{ id: 'okt-' + d, dato: d, data: data }]);
-    tegnStyrke();
+    D.uker = lagUker(D.okter);   // minuttene skal med i Aktivitet per uke
+    tegnAlt();
     $('st-melding').textContent = 'Lagret ✓ ' + Object.keys(data.sett).length + ' øvelser.';
   } catch(e){ $('st-melding').textContent = 'Ikke lagret: ' + e.message + '. Tallene står fortsatt i feltene.'; }
   finally { $('st-lagre').disabled = false; }
