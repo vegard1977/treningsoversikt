@@ -789,7 +789,7 @@ async function last(){
 function lagUker(okter){
   var na = ukeStart(Date.now()), uker = [];
   // Midt i uka før ukeStart, så sommertid (23/25-timers døgn) ikke flytter mandagen
-  for (var i = 11; i >= 0; i--){ var s = ukeStart(na - i * UKE + 3 * DAG); uker.push({ start: s, nr: ukeNr(s), min: 0, ekv: 0, mod: 0, hoy: 0, okter: 0, anslagMod: 0, anslagMin: 0, styrke: 0, styrkeAuto: false }); }
+  for (var i = 11; i >= 0; i--){ var s = ukeStart(na - i * UKE + 3 * DAG); uker.push({ start: s, nr: ukeNr(s), min: 0, ekv: 0, mod: 0, hoy: 0, okter: 0, anslagMod: 0, anslagMin: 0, styrke: 0, styrkeOkter: 0, styrkeAuto: false }); }
   okter.forEach(function(b){
     var u = uker.filter(function(x){ return x.start === ukeStart(b.x); })[0];
     if (!u) return;
@@ -799,6 +799,7 @@ function lagUker(okter){
   // Styrke vises for seg og er ikke med i ekv: rådet om styrke er et eget råd ved siden av 150–300 min
   stOkter().forEach(function(q){
     var u = uker.filter(function(x){ return x.start === ukeStart(msFra(q.dato)); })[0], m = parseFloat(q.data.min);
+    if (u) u.styrkeOkter++;   // én rad per dato, så dette er også antall dager
     if (u && m > 0){ u.styrke += m; u.styrkeAuto = u.styrkeAuto || !!q.data.auto; }
   });
   return uker;
@@ -918,6 +919,8 @@ function tegnMalere(){
   var denne = U[U.length - 1], forrige = U[U.length - 2];
   s += skala('Aktivitet denne uka', denne.ekv, Math.round(denne.ekv) + ' min' + (forrige ? ' (forrige ' + Math.round(forrige.ekv) + ')' : ''), 0, 360,
     [[0, 150, F.bad, 'under'], [150, 300, F.ok, '150–300 anbefalt'], [300, 360, F.teal, 'ekstra']]);
+  if (!styrkeFeil) s += skala('Styrke denne uka', Math.min(denne.styrkeOkter, 3), denne.styrkeOkter + ' av 2 økter' + (forrige ? ' (forrige ' + forrige.styrkeOkter + ')' : ''), 0, 3,
+    [[0, 2, F.warn, 'under'], [2, 3, F.ok, '2 dager eller mer anbefalt']]);
   var vekt = D.naVekt ? D.naVekt.y : null, h2 = P.hoyde ? Math.pow(P.hoyde / 100, 2) : null;
   if (vekt && h2){
     var kmi = vekt / h2;
