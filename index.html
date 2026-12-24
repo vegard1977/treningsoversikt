@@ -1506,7 +1506,7 @@ function tegnStyrke(){
     var s = k.data.sett || {}, ider = prog.map(function(o){ return o.id; }).filter(function(id){ return s[id]; });
     ider = ider.concat(Object.keys(s).filter(function(id){ return ider.indexOf(id) < 0; }));
     var dag = '<b>' + esc(k.dato.split('-').reverse().join('.')) + '</b>' + (k.data.min ? ' · ' + esc(k.data.min) + ' min' : '');
-    if (k.data.auto) return '<details class="st-okt"><summary>' + dag + ' <span class="merke">auto</span> ' + ider.length + ' øvelser, antatte tall</summary>' + ider.map(function(id){
+    if (k.data.auto) return '<details class="st-okt"><summary>' + dag + ' <span class="merke">auto</span> ' + ider.length + ' øvelser</summary>' + ider.map(function(id){
       return esc(navn[id] || id) + ': ' + esc(stTekst(s[id])); }).join('<br>') + '</details>';
     return '<div class="st-okt">' + dag + ider.map(function(id){
       return '<br>' + esc(navn[id] || id) + ': ' + esc(stTekst(s[id])); }).join('') + (k.data.notat ? '<br>' + esc(k.data.notat) : '') + '</div>';
