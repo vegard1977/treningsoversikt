@@ -224,7 +224,7 @@ a{color:var(--blue)}
       <div class="kort"><h3>Skritt <span id="skritt-snitt"></span></h3><div class="graf"><canvas id="g-skritt"></canvas></div>
         <div class="merknad">Stiplet = 8000 skritt; det finnes ingen norsk skrittanbefaling. 7000 skritt gir om lag halvert dødelighet mot 2000 (Ding m.fl., Lancet Public Health 2025); for under 60 år flater gevinsten ut ved 8000–10 000 (Paluch m.fl. 2022). Dagen i dag er ikke ferdig.</div></div>
       <div class="kort"><h3>Oksygen og pust om natta <span id="spo2-siste"></span></h3><div class="graf"><canvas id="g-spo2natt"></canvas></div>
-        <div class="merknad">SpO₂ snitt og laveste måling per døgn (venstre akse), pust per minutt (høyre akse). Laveste under 90 % flere netter i uka (kortet blir gult ved 3 av 7) kan være verdt å nevne for fastlegen, særlig ved snorking eller dagtretthet (søvnapné). Klokkemålinger er mindre nøyaktige enn et medisinsk oksymeter.</div></div>
+        <div class="merknad">SpO₂ snitt og laveste måling per døgn (venstre akse), pust per minutt (høyre akse). Klokka gir ofte bare ett tall per natt, så et enkelt fall kan mangle. Laveste under 90 % flere netter i uka (kortet blir gult ved 3 av 7) kan være verdt å nevne for fastlegen, særlig ved snorking eller dagtretthet (søvnapné). Klokkemålinger er mindre nøyaktige enn et medisinsk oksymeter.</div></div>
       <div class="kort"><h3>HRV og hvilepuls fra klokka <span id="hrv-klokke"></span></h3><div class="graf"><canvas id="g-hrvklokke"></canvas></div>
         <div class="merknad">Klokkas egne tall fra Samsung Health. HRV (venstre) svinger mye fra natt til natt — se på trenden. Hvilepuls (høyre) som synker over uker er et godt formtegn.</div></div>
       <div class="kort"><h3>Puls hele døgnet <span id="puls-dogn"></span></h3><div class="graf"><canvas id="g-pulsdogn"></canvas></div>
@@ -611,10 +611,12 @@ function rullende(p, n){ return p.map(function(q){ var a = p.filter(function(z){
 // Tempo sammenlignes bare mellom økter på minst 10 min: en avbrutt økt på 2 min skal ikke telle som en hel økt.
 // Produktvalg, ikke en faglig terskel. Kortere økter står fortsatt som punkt i grafen og i tabellen.
 var KORT_OKT_MIN = 10;
-function tempoOkter(O){ return O.filter(function(b){ return b.spm && b.min >= KORT_OKT_MIN; }); }
+// 4×4 holdes utenfor sammenligninger av tempo og kcal: harde drag og rolige pauser kan ikke måles mot jevne økter.
+function er4x4(b){ return b.o.mal === 'int-4x4' || /4\s*[×x]\s*4/i.test(b.o.mal_navn || ''); }
+function tempoOkter(O){ return O.filter(function(b){ return b.spm && b.min >= KORT_OKT_MIN && !er4x4(b); }); }
 function korteIUtvalg(O, spm, n){
   var fra = spm.slice(-n)[0].x;
-  return O.filter(function(b){ return b.spm && b.min < KORT_OKT_MIN && b.x >= fra; }).length;
+  return O.filter(function(b){ return b.spm && b.min < KORT_OKT_MIN && b.x >= fra && !er4x4(b); }).length;
 }
 function rullendeOkter(p, n){ return p.map(function(q, i){ return { x: q.x, y: snitt(p.slice(Math.max(0, i - n + 1), i + 1).map(function(z){ return z.y; })) }; }); }
 // Lokale klokketimer etter midnatt ved starten av dato (25 = kl. 01 natta etter). Regnes fra klokkeslettet,
@@ -766,7 +768,7 @@ function tegnInnsikt(){
   var spm = tempoOkter(O);
   if (spm.length >= 8){
     var a = snitt(spm.slice(-4).map(function(b){ return b.spm; })), f = snitt(spm.slice(-8, -4).map(function(b){ return b.spm; })), d = pst(a, f);
-    legg(d >= 1 ? 'ok' : d <= -3 ? 'warn' : 'info', 'Tempoet siste 4 økter er ' + k(a) + ' skritt/min, ' + fortegn(d, 1) + ' % mot de 4 før.' +
+    legg(d >= 1 ? 'ok' : d <= -3 ? 'warn' : 'info', 'Tempoet siste 4 økter uten 4×4 er ' + k(a) + ' skritt/min, ' + fortegn(d, 1) + ' % mot de 4 før.' +
       (function(n){ return n ? ' ' + n + (n === 1 ? ' kort økt' : ' korte økter') + ' under ' + KORT_OKT_MIN + ' min er ikke med.' : ''; })(korteIUtvalg(O, spm, 8)));
     var forst = snitt(spm.slice(0, 4).map(function(b){ return b.spm; }));
     if (spm.length >= 10){ var dS = pst(a, forst); legg(dS >= 1 ? 'ok' : 'info', 'Siden starten (' + kd(spm[0].x) + ') er tempoet ' + fortegn(dS, 0) + ' %.'); }
@@ -784,7 +786,7 @@ function tegnInnsikt(){
     var neste = milepaeler().filter(function(m){ return m.vekt < T.na.y; })[0];
     legg(T.perUke < 0 ? 'ok' : 'warn', 'Vekta går ' + (T.perUke < 0 ? 'ned' : 'opp') + ' ' + k(Math.abs(T.perUke), 2) + ' kg/uke (' + (T.dager >= 35 ? 'siste 6 uker' : 'over ' + Math.max(1, Math.round(T.dager)) + (Math.round(T.dager) > 1 ? ' dager' : ' dag')) +
       (T.sml ? '' : ', ikke sammenlignbare veiinger') + '), totalt ' +
-      fortegn(T.na.y - T.start, 1) + ' kg.' + (neste && T.eta(neste.vekt) ? ' Neste milepæl: ' + neste.navn + ' (' + k(neste.vekt, 1) + ' kg) rundt ' + kd(T.eta(neste.vekt)).replace(/\.$/, '') + '.' : ''));
+      fortegn(T.na.y - D.startVekt, 1) + ' kg siden start.' + (neste && T.eta(neste.vekt) ? ' Neste milepæl: ' + neste.navn + ' (' + k(neste.vekt, 1) + ' kg) rundt ' + kd(T.eta(neste.vekt)).replace(/\.$/, '') + '.' : ''));
   }
   // Puls på R14 og pulsfall (når beltet har gitt nok data)
   var r14 = O.filter(function(b){ return b.rPuls[14]; });
@@ -797,10 +799,10 @@ function tegnInnsikt(){
   var hrr = O.filter(function(b){ return b.hrr1 != null; });
   if (hrr.length){ var h = hrr[hrr.length - 1].hrr1; legg('info', 'Pulsfall første minutt etter siste økt: ' + k(h) + ' slag. Følg trenden; grensen på 12 slag gjelder etter en maksimal test.'); }
   // Kcal/min innenfor sammenlignbar periode
-  var kpm = O.filter(function(b){ return b.kpm && b.kcalSammenlign; });
+  var kpm = O.filter(function(b){ return b.kpm && b.kcalSammenlign && !er4x4(b); });
   if (kpm.length >= 6){
     var x = snitt(kpm.slice(-3).map(function(b){ return b.kpm; })), y = snitt(kpm.slice(0, 3).map(function(b){ return b.kpm; }));
-    legg('info', 'Kcal/min siden vekt ble lagt inn i maskinen: ' + k(y, 1) + ' → ' + k(x, 1) + '. Tallet faller naturlig når kroppsvekten i maskinen går ned.');
+    legg('info', 'Kcal/min siden vekt ble lagt inn i maskinen: ' + k(y, 1) + ' → ' + k(x, 1) + ' (uten 4×4). Tallet følger nesten bare tempoet og er ikke et mål på form.');
   }
   $('innsikt').innerHTML = ut.join('');
 }
@@ -1083,7 +1085,7 @@ function tegnKropp(){
   var dogn = Object.keys(perDog).sort().map(function(d){ var l = perDog[d];
     return { x: msFra(d), sys: snitt(l.map(function(p){ return p.sys; })), dia: snitt(l.map(function(p){ return p.dia; })) }; });
   var sistBt = bt[bt.length - 1];
-  $('bt-siste').textContent = sistBt ? 'siste ' + sistBt.sys + '/' + sistBt.dia + (sistBt.puls != null ? ', puls ' + sistBt.puls : '') + ' (' + kd(sistBt.x) + ')' : '';
+  $('bt-siste').textContent = sistBt ? 'snitt ' + k(snitt(bt.map(function(p){ return p.sys; }))) + '/' + k(snitt(bt.map(function(p){ return p.dia; }))) + ' av ' + bt.length + ' · siste ' + sistBt.sys + '/' + sistBt.dia + (sistBt.puls != null ? ', puls ' + sistBt.puls : '') + ' (' + kd(sistBt.x) + ')' : '';
   var pulsTekst = function(r){ return r.puls != null ? 'puls ' + r.puls : ''; };
   graf('g-bt', 'scatter', [
       punkt('Systolisk', bt.map(function(p){ return { x: p.x, y: p.sys, puls: p.puls }; }), F.red, { etter: pulsTekst }),
@@ -1202,15 +1204,15 @@ function tegnKlokke(){
   function nk(tone, navn, tall, enhet, under){ ut.push('<div class="nk ' + tone + '"><small>' + navn + '</small><b>' + tall + '<span>' + enhet + '</span></b><em>' + under + '</em></div>'); }
 
   // Nøkkeltall: snitt siste 7 hele døgn
-  var sov7 = siste(7, function(d){ return d.sovn ? d.sovn.hoved_min : null; }), skr7 = siste(7, function(d){ return d.skritt; });
+  var sov7 = siste(7, function(d){ return d.sovn ? d.sovn.min : null; }), skr7 = siste(7, function(d){ return d.skritt; });
   var spo = K.filter(function(d){ return d.spo2_snitt != null; }).pop(), hrv7 = siste(7, function(d){ return d.hrv; });
   var s = snitt(sov7);
-  nk(s == null ? '' : s >= 420 ? 'ok' : s < 360 ? 'warn' : '', 'Søvn, 7 netter', s == null ? '–' : timerTekst(s).replace(' min', ''), '', s == null ? 'ingen søvndata' : 'snitt hovedsøvn');
+  nk(s == null ? '' : s >= 420 ? 'ok' : s < 360 ? 'warn' : '', 'Søvn, 7 netter', s == null ? '–' : timerTekst(s).replace(' min', ''), '', s == null ? 'ingen søvndata' : 'snitt per natt');
   var sk = snitt(skr7);
   nk(sk == null ? '' : sk >= 8000 ? 'ok' : sk < 5000 ? 'warn' : '', 'Skritt, 7 døgn', sk == null ? '–' : k(sk), '', sk == null ? 'ingen skrittdata' : 'snitt per døgn');
   // Gult først når laveste SpO₂ var under 90 % minst 3 av de siste 7 nettene (én natt kan være feilmåling)
   var lavSpo = siste(7, function(d){ return d.spo2_min; }).filter(function(v){ return v < 90; }).length;
-  nk(lavSpo >= 3 ? 'warn' : '', 'SpO₂ om natta', spo ? k(spo.spo2_snitt, 1) : '–', spo ? ' %' : '', spo ? 'laveste ' + k(spo.spo2_min) + ' % (' + kd(spo.x) + ')' : 'ingen målinger');
+  nk(lavSpo >= 3 ? 'warn' : '', 'SpO₂ om natta', spo ? k(spo.spo2_snitt, 1) : '–', spo ? ' %' : '', spo ? (spo.spo2_min == null || spo.spo2_min === spo.spo2_snitt ? 'én måling (' : 'laveste ' + k(spo.spo2_min) + ' % (') + kd(spo.x) + ')' : 'ingen målinger');
   var h = snitt(hrv7);
   nk('', 'HRV fra klokka', h == null ? '–' : k(h), h == null ? '' : ' ms', h == null ? 'ingen målinger' : 'snitt 7 døgn');
   $('nokkel-klokke').innerHTML = ut.join('');
@@ -1223,11 +1225,13 @@ function tegnKlokke(){
   var bar = function(navn, felt, farge, vis){ return { label: navn, data: sn.map(function(d){ return { x: d.x, y: vis(d) ? (d.sovn[felt] || 0) / 60 : null, d: d }; }), backgroundColor: farge, stack: 's', tekst: tt }; };
   // Netter uten faser (klokka har ikke levert dem) vises med total søvn i egen farge, ikke som null
   var sett = harFaser ? [bar('Dyp', 'dyp_min', F.blue, medFaser), bar('REM', 'rem_min', F.lilla, medFaser), bar('Lett', 'lett_min', '#4a6fa5', medFaser), bar('Våken', 'vaken_min', F.faint, medFaser)]
-    : [bar('Søvn', 'hoved_min', F.blue, function(){ return true; })];
-  if (harFaser && !sn.every(medFaser)) sett.push(bar('Søvn uten faser', 'hoved_min', F.teal, function(d){ return !medFaser(d); }));
+    : [bar('Søvn', 'min', F.blue, function(){ return true; })];
+  // Fasene gjelder lengste del av natta. Var søvnen delt, kommer resten her.
+  var rest = function(d){ return medFaser(d) ? Math.max(0, d.sovn.min - d.sovn.hoved_min) : d.sovn.min; };
+  if (harFaser && sn.some(function(d){ return rest(d) > 0; })) sett.push({ label: 'Søvn uten faser', data: sn.map(function(d){ return { x: d.x, y: rest(d) ? rest(d) / 60 : null, d: d }; }), backgroundColor: F.teal, stack: 's', tekst: tt });
   sett.forEach(function(ds){ if (ds.label === 'Våken' || ds.label.indexOf('Søvn') === 0) ds.etter = sovnEtter; });
   function sovnEtter(r){ var o = r.d.sovn; return klokkeTekst(stedTime(o.start, r.d.utc_min)) + '–' + klokkeTekst(stedTime(o.slutt, r.d.utc_min)) +
-    ' · sov ' + timerTekst(o.hoved_min) + (o.min > o.hoved_min + 5 ? ' (+ lur ' + timerTekst(o.min - o.hoved_min) + ')' : ''); }
+    ' · sov ' + timerTekst(o.min) + (o.min > o.hoved_min + 5 ? ' (' + timerTekst(o.hoved_min) + ' i lengste del)' : ''); }
   $('sovn-snitt').textContent = s != null ? 'snitt 7 netter ' + timerTekst(s) : '';
   var xs = sn.length ? { min: Math.max(sn[0].x, sn[sn.length - 1].x - 60 * DAG) - DAG, max: sn[sn.length - 1].x + DAG } : {};
   graf('g-sovn', 'bar', sett, { x: Object.assign({ stacked: true }, xs), y: { stacked: true, suggestedMin: 0, suggestedMax: 10, ticks: { callback: function(v){ return v + ' t'; } } },
@@ -1376,7 +1380,7 @@ function tegnNokkel(){
   if (spm.length >= 4){
     var a = snitt(spm.slice(-4).map(function(b){ return b.spm; })), f = spm.length >= 8 ? snitt(spm.slice(-8, -4).map(function(b){ return b.spm; })) : null;
     var korte = korteIUtvalg(O, spm, f ? 8 : 4);
-    nk('', 'Tempo, 4 økter', k(a), ' spm', (f ? fortegn(pst(a, f), 1) + ' % mot de 4 før' : 'skritt per minutt') + (korte ? ', uten ' + korte + (korte === 1 ? ' kort økt' : ' korte økter') : ''));
+    nk('', 'Tempo, 4 økter uten 4×4', k(a), ' spm', (f ? fortegn(pst(a, f), 1) + ' % mot de 4 før' : 'skritt per minutt') + (korte ? ', uten ' + korte + (korte === 1 ? ' kort økt' : ' korte økter') : ''));
   }
   var siste = O[O.length - 1];
   if (siste){
