@@ -70,6 +70,7 @@ h3 span{color:var(--faint);font-size:.85rem;font-weight:400}
 .graf.lav{height:190px}
 .fane{display:none}.fane.aktiv{display:block}
 .merknad{color:var(--faint);font-size:.82rem;line-height:1.45;margin-top:10px}
+.neste b{display:block;font-size:1.35rem;font-weight:800;letter-spacing:-.01em;margin-bottom:4px} .neste p{margin:4px 0 0;color:var(--soft);font-size:.93rem}
 .innsikt{list-style:none;margin:0;padding:0;columns:2 380px;column-gap:28px}
 .innsikt li{display:flex;gap:10px;align-items:flex-start;padding:9px 2px;border-bottom:1px solid var(--line);break-inside:avoid;font-size:.93rem;color:var(--soft)}
 .innsikt li::before{content:"";flex:0 0 7px;height:7px;border-radius:50%;margin-top:8px;background:var(--faint)}
@@ -142,6 +143,7 @@ a{color:var(--blue)}
   <section class="fane" id="fane-oversikt">
     <div class="nokkel" id="nokkel"></div>
     <div class="ov">
+      <div class="kort full" id="neste-kort" hidden><h3>Neste økt <span id="neste-nar"></span></h3><div class="neste" id="neste"></div></div>
       <div class="kort">
         <h3>Aktivitet per uke <span id="rekke"></span></h3>
         <div class="graf"><canvas id="g-uker"></canvas></div>
@@ -158,6 +160,8 @@ a{color:var(--blue)}
   <!-- ============ KONDISJON: D + E ============ -->
   <section class="fane" id="fane-kondisjon">
     <div class="rutenett r2">
+      <div class="kort"><h3>Form <span id="form-na">puls ved 120 skritt/min</span></h3><div class="graf"><canvas id="g-form"></canvas></div>
+        <div class="merknad"><span id="form-tekst"></span> Lavere er bedre. Snittpuls i minutt 10–34 på Standard intervall, minus et halvt slag for hvert skritt/min over 120 (pluss under). Halvparten er et anslag fra øktene dine. Grått bånd = ±5 slag rundt snittet av de siste 4, som er vanlig usikkerhet. ◆ = puls i minutt 10–22 når du har bekreftet jevnt tempo; den trenger ikke omregning.</div></div>
       <div class="kort"><h3>Tempo <span>skritt per minutt</span></h3><div class="graf"><canvas id="g-tempo"></canvas></div>
         <div class="merknad">Grønn = snitt av 4 siste økter på minst 10 min. Kortere økter vises som punkt, men er ikke med i snittet. Påvirkes ikke av vekt/alder i maskinen — det ærligste målet på arbeid over tid.</div></div>
       <div class="kort"><h3>Kcal per minutt <span>sammenlignbare perioder</span></h3><div class="graf"><canvas id="g-kpm"></canvas></div>
@@ -349,13 +353,6 @@ function ukeNr(ms){ var d = new Date(ms); d.setHours(0, 0, 0, 0); d.setDate(d.ge
   var w1 = new Date(d.getFullYear(), 0, 4); return 1 + Math.round(((d - w1) / DAG - 3 + (w1.getDay() + 6) % 7) / 7); }
 function pulsVed(serie, t){ var best = null, avst = 16; (serie || []).forEach(function(p){ var d = Math.abs(p[0] - t); if (d < avst){ avst = d; best = p[1]; } }); return best; }
 // Lineær regresjon (x i ms) → stigning per dag
-function trend(p){
-  if (p.length < 2) return null;
-  var mx = snitt(p.map(function(q){ return q[0]; })), my = snitt(p.map(function(q){ return q[1]; })), t = 0, n = 0;
-  p.forEach(function(q){ t += (q[0] - mx) * (q[1] - my); n += (q[0] - mx) * (q[0] - mx); });
-  return n ? { perDag: t / n * DAG, x: mx, y: my } : null;
-}
-
 /* ================================================================
    Supabase
    ================================================================ */
@@ -620,6 +617,82 @@ var KORT_OKT_MIN = 10;
 // 4×4 holdes utenfor sammenligninger av tempo og kcal: harde drag og rolige pauser kan ikke måles mot jevne økter.
 function er4x4(b){ return b.o.mal === 'int-4x4' || /4\s*[×x]\s*4/i.test(b.o.mal_navn || ''); }
 function tempoOkter(O){ return O.filter(function(b){ return b.spm && b.min >= KORT_OKT_MIN && !er4x4(b); }); }
+function erStandard(b){ return b.o.mal === 'std-intervall' || /^standard intervall/i.test(b.o.mal_navn || ''); }
+// Snittpuls i [fra, til) sekunder. Krever puls i minst 80 % av tiden.
+function pulsMellom(b, fra, til){
+  var s = {}, n = 0, sum = 0;
+  b.puls.forEach(function(q){ if (q[0] >= fra && q[0] < til){ sum += q[1]; n++; s[Math.floor(q[0] / 5)] = 1; } });
+  return n && Object.keys(s).length * 5 >= .8 * (til - fra) ? sum / n : null;
+}
+// Formtall: puls ved 120 skritt/min på Standard, minutt 10–34 (seks hele runder). Svinger ca. 5 slag fra økt til økt,
+// så 4 mot 4 økter må skille minst 7 slag før det sies noe om retning (gjennomgangen 24.12.2026, rapport 2A).
+var FORM_GRENSE = 7;
+function formtall(b){
+  if (!erStandard(b) || !b.spm || sp(b.o, 'skritt', 'varighet_s')) return null;
+  var p = pulsMellom(b, 600, 2040);
+  return p == null ? null : p - .5 * (b.spm - 120);
+}
+function formJevn(b){
+  var j = b.o.jevn;
+  if (!erStandard(b) || !j || j.utfort !== 'ja' || !j.tempo) return null;
+  var p = pulsMellom(b, j.fra, j.til);
+  return p == null ? null : p - .5 * (j.tempo - 120);
+}
+function formStatus(O){
+  var f = O.map(function(b){ return { x: b.x, y: formtall(b) }; }).filter(function(p){ return p.y != null; });
+  var y = f.map(function(p){ return p.y; }), siste = f.length >= 4 ? snitt(y.slice(-4)) : null, for_ = f.length >= 8 ? snitt(y.slice(-8, -4)) : null;
+  var d = for_ == null ? null : siste - for_;
+  return { punkter: f, siste: siste, forrige: for_, d: d, tekst: siste == null ? 'Snitt vises etter 4 Standard-økter med pulsbelte og skritt (' + f.length + ' nå).' :
+    'Snitt av siste 4: ' + k(siste) + ' slag/min.' + (d == null ? '' : ' De 4 før: ' + k(for_) + '. ' + (Math.abs(d) < FORM_GRENSE ? 'Det er omtrent uendret: forskjellen må være minst ' + FORM_GRENSE + ' slag for å bety noe.' :
+      d < 0 ? 'Pulsen er klart lavere enn før, som peker mot bedre form.' : 'Pulsen er klart høyere enn før. Det kan skyldes form, varme, søvn eller belastning.')) };
+}
+// Tid i mål for 4×4: sekunder på nedre pulsmål eller mer i dragene. Eldre økter uten lagret pulsmål bruker 85 % av
+// makspuls i de samme minuttene. minst = pulsen mangler i mer enn 5 % av dragene.
+function tidIMal(b){
+  if (!er4x4(b) || b.puls.length < 30) return null;
+  var o = b.o, maks = +o.makspuls || D.profil.makspuls, drag = [];
+  if (!maks) return null;
+  (o.plan_puls && o.plan_puls.length ? o.plan_puls : Array.from({ length: 35 }, function(x, i){ return i >= 10 && (i - 10) % 7 < 4 ? [.85, .95] : null; }))
+    .forEach(function(m, i){ if (m && m[0] >= .8) drag[i] = Math.round(m[0] * maks); });
+  var sek = 0, dekket = 0, av = drag.filter(Boolean).length * 60;
+  b.puls.forEach(function(q, i){
+    var g = drag[Math.floor(q[0] / 60)], neste = b.puls[i + 1];
+    if (!g) return;
+    var dt = neste ? Math.max(0, Math.min(5, neste[0] - q[0])) : 1;
+    dekket += dt; if (q[1] >= g) sek += dt;
+  });
+  return av && dekket ? { sek: sek, av: av, grense: drag.filter(Boolean)[0], minst: dekket < .95 * av } : null;
+}
+function imalTekst(t){ return (t.minst ? 'minst ' : '') + mmss(t.sek) + ' av ' + mmss(t.av); }
+// Neste økt: den av 4×4 og Standard som er lengst siden, minst én dag etter forrige, aldri to 4×4 i samme uke.
+// Etter mer enn 10 dager uten økt: rolig start. Produktvalg fra gjennomgangen, ikke et treningsråd fra helsepersonell.
+function nesteOkt(O){
+  if (!O.length) return null;
+  var siste = O[O.length - 1], iDag = new Date(); iDag.setHours(12, 0, 0, 0);
+  var tidligst = new Date(siste.x); tidligst.setHours(12, 0, 0, 0); tidligst.setDate(tidligst.getDate() + 2);
+  var nar = Math.max(+iDag, +tidligst), pause = Math.round((iDag - tidligst) / DAG) + 2;
+  var hard = O.filter(er4x4).pop(), jevn = O.filter(function(b){ return !er4x4(b) && b.min >= KORT_OKT_MIN; }).pop();
+  var type = pause > 10 ? 'rolig' : hard && jevn && hard.x < jevn.x && ukeStart(hard.x) !== ukeStart(nar) ? '4x4' : 'standard';
+  return { type: type, nar: nar, venter: +tidligst > +iDag, pause: pause, hard: hard, jevn: jevn };
+}
+function tegnNeste(){
+  var N = nesteOkt(D.okter);
+  $('neste-kort').hidden = !N;
+  if (!N) return;
+  $('neste-nar').textContent = N.venter ? 'tidligst ' + kd(N.nar) : 'klar når du er det';
+  var l = [];
+  if (N.type === 'rolig') l.push('Det er ' + N.pause + ' dager siden forrige økt. Start rolig, og ta 4×4 først når en vanlig økt kjennes grei.');
+  else if (N.type === '4x4'){
+    var t = tidIMal(N.hard);
+    l.push('Mål: ' + (t ? t.grense + ' i puls eller mer' : 'pulsmålet') + ' i dragene, rolig i pausene. Pulsen bruker 1–2 minutter på å komme opp, så 10–12 av 16 minutter er bra.');
+    if (t) l.push('Sist (' + kd(N.hard.x).replace(/\.$/, '') + '): ' + imalTekst(t) + ' i mål. ' + (t.sek >= .6 * t.av ? 'Bra, behold opplegget.' : t.minst ? 'Pulsen manglet i deler av dragene, så tallet er for lavt.' : 'Prøv litt høyere tempo i dragene med samme motstand.'));
+  } else {
+    l.push('Hold jevnt 120 skritt/min i minutt 10–22. Da blir formtallet sikrere.');
+    if (N.jevn && N.jevn.spm) l.push('Sist (' + kd(N.jevn.x).replace(/\.$/, '') + '): ' + k(N.jevn.spm) + ' skritt/min i snitt' + (N.jevn.pulsKilde === 'belte' ? ', snittpuls ' + k(N.jevn.snittPuls) : '') + '.');
+  }
+  if (N.type !== 'rolig') l.push('Dårlig natt eller tung i kroppen: ' + (N.type === '4x4' ? 'ta en rolig Standard i stedet' : 'ta det roligere, eller stopp på 30 min') + '. Feber: ikke tren.');
+  $('neste').innerHTML = '<b>' + { '4x4': '4×4 intervall', standard: 'Standard intervall', rolig: 'Rolig Standard, 20–30 min' }[N.type] + '</b>' + l.map(function(x){ return '<p>' + esc(x) + '</p>'; }).join('');
+}
 function korteIUtvalg(O, spm, n){
   var fra = spm.slice(-n)[0].x;
   return O.filter(function(b){ return b.spm && b.min < KORT_OKT_MIN && b.x >= fra && !er4x4(b); }).length;
@@ -746,14 +819,40 @@ function vektTrend(){
   if (v.length < 2) return null;
   var utvalg = v.filter(function(p){ return p.x >= Date.now() - 42 * DAG; });   // 6 uker fram til nå, ikke fra siste veiing
   if (utvalg.length < 2) utvalg = v.slice(-2);
-  var t = trend(utvalg.map(function(p){ return [p.x, p.y]; }));
+  var t = robustTrend(utvalg);
   if (!t) return null;
   var start = v[0].y, na = v[v.length - 1];
   var dager = (utvalg[utvalg.length - 1].x - utvalg[0].x) / DAG;
   // Datoer krever minst 4 veiinger over minst 14 dager: to veiinger kan ellers gi en dato langt fram i tid. Produktvalg, ikke en medisinsk grense.
   var nok = utvalg.length >= 4 && dager >= 14;
-  return { perUke: t.perDag * 7, perDag: t.perDag, start: start, na: na, sml: v !== D.vekt, dager: dager, nok: nok,
-    eta: function(mal){ return nok && t.perDag < 0 && mal < na.y ? na.x + (na.y - mal) / -t.perDag * DAG : null; } };
+  var niva = nok ? t.ved(na.x) : na.y, mal = D.profil.malVekt;
+  // Målet regnes som nådd når midten av 5 veiinger på rad har vært på eller under det. Da gjelder «hold vekta» videre.
+  var hold = !!mal && (v.length >= 5 ? v.some(function(p, i){ return i >= 4 && median(v.slice(i - 4, i + 1).map(function(q){ return q.y; })) <= mal; }) : niva <= mal);
+  function dag(m, perDag){ return na.x + (niva - m) / -perDag * DAG; }
+  return { perUke: t.perDag * 7, perDag: t.perDag, lav: t.lav == null ? null : t.lav * 7, hoy: t.hoy == null ? null : t.hoy * 7, niva: niva, hold: hold, mal: mal,
+    start: start, na: na, sml: v !== D.vekt, dager: dager, nok: nok,
+    eta: function(m){ return nok && !hold && t.perDag < 0 && m < niva ? dag(m, t.perDag) : null; },
+    // Tidsrom fra usikkerheten i tempoet. til = null: tempoet kan like gjerne være null, så siste dato er ukjent
+    spenn: function(m){ return !this.eta(m) || t.lav == null ? null : { fra: dag(m, t.lav), til: t.hoy < 0 && dag(m, t.hoy) - na.x < 730 * DAG ? dag(m, t.hoy) : null }; } };
+}
+function median(l){ l = l.slice().sort(function(a, b){ return a - b; }); var h = l.length >> 1; return l.length % 2 ? l[h] : (l[h - 1] + l[h]) / 2; }
+// Theil-Sen: midten av stigningen mellom alle par av veiinger, så én avvikende veiing ikke flytter tempo og måldato.
+// lav/hoy = 95 % usikkerhet (Kendall), først fra 8 veiinger.
+function robustTrend(p){
+  var st = [], n = p.length;
+  for (var i = 0; i < n; i++) for (var j = i + 1; j < n; j++) if (p[j].x > p[i].x) st.push((p[j].y - p[i].y) / (p[j].x - p[i].x) * DAG);
+  if (!st.length) return null;
+  st.sort(function(a, b){ return a - b; });
+  var per = median(st), x0 = p[n - 1].x, null_ = median(p.map(function(q){ return q.y - per * (q.x - x0) / DAG; }));
+  var c = 1.96 * Math.sqrt(n * (n - 1) * (2 * n + 5) / 18), a = Math.round((st.length - c) / 2), b = Math.round((st.length + c) / 2) - 1;
+  return { perDag: per, lav: n >= 8 && a >= 0 ? st[a] : null, hoy: n >= 8 && b < st.length ? st[b] : null, ved: function(x){ return null_ + per * (x - x0) / DAG; } };
+}
+var HOLD_KG = 1.5;   // vanlig svingning fra dag til dag (målt: største hopp 1,7 kg)
+function tempoTekst(T){ return 'ca. ' + fortegn(T.perUke, 1) + ' kg/uke' + (T.lav != null ? ' (' + fortegn(T.lav, 1) + ' til ' + fortegn(T.hoy, 1) + ')' : ''); }
+function vektTone(T){ return T.hold ? (T.niva > T.mal + HOLD_KG ? 'warn' : 'ok') : T.perUke < 0 ? 'ok' : T.lav != null && T.lav < 0 ? '' : 'warn'; }
+function spennTekst(T, m){
+  var s = T.spenn(m), e = T.eta(m), d = function(x){ return new Date(x).toLocaleDateString('nb-NO', { day: 'numeric', month: 'short', year: 'numeric' }).replace(/\.$/, ''); };
+  return !e ? null : !s ? 'rundt ' + d(e) : s.til ? d(s.fra) + ' – ' + d(s.til) : 'tidligst ' + d(s.fra);
 }
 
 /* ================================================================
@@ -789,19 +888,14 @@ function tegnInnsikt(){
   // Vekt
   var T = D.vektTrend;
   if (T){
-    var neste = milepaeler().filter(function(m){ return m.vekt < T.na.y; })[0];
-    legg(T.perUke < 0 ? 'ok' : 'warn', 'Vekta går ' + (T.perUke < 0 ? 'ned' : 'opp') + ' ' + k(Math.abs(T.perUke), 2) + ' kg/uke (' + (T.dager >= 35 ? 'siste 6 uker' : 'over ' + Math.max(1, Math.round(T.dager)) + (Math.round(T.dager) > 1 ? ' dager' : ' dag')) +
-      (T.sml ? '' : ', ikke sammenlignbare veiinger') + '), totalt ' +
-      fortegn(T.na.y - D.startVekt, 1) + ' kg siden start.' + (neste && T.eta(neste.vekt) ? ' Neste milepæl: ' + neste.navn + ' (' + k(neste.vekt, 1) + ' kg) rundt ' + kd(T.eta(neste.vekt)).replace(/\.$/, '') + '.' : ''));
+    var neste = milepaeler().filter(function(m){ return m.vekt < T.niva; })[0], nesteDato = neste && spennTekst(T, neste.vekt);
+    var periode = T.dager >= 35 ? 'siste 6 uker' : 'over ' + Math.max(1, Math.round(T.dager)) + (Math.round(T.dager) > 1 ? ' dager' : ' dag');
+    if (T.hold) legg(vektTone(T), 'Vektmålet på ' + k(T.mal, 1) + ' kg er nådd. Nå gjelder det å holde vekta: nivået er ' + k(T.niva, 1) + ' kg, ' +
+      (T.niva > T.mal + HOLD_KG ? k(T.niva - T.mal, 1) + ' kg over målet.' : T.niva < T.mal - HOLD_KG ? k(T.mal - T.niva, 1) + ' kg under målet.' : 'innenfor vanlig svingning (±' + k(HOLD_KG, 1) + ' kg).'));
+    else legg(vektTone(T) || 'info', 'Vekta: ' + tempoTekst(T) + ' ' + periode + (T.sml ? '' : ', ikke sammenlignbare veiinger') + ', nivå ' + k(T.niva, 1) + ' kg. Siste veiing er ' +
+      fortegn(D.naVekt.y - D.startVekt, 1) + ' kg mot start.' + (nesteDato ? ' Neste milepæl: ' + neste.navn + ' (' + k(neste.vekt, 1) + ' kg), ' + nesteDato + ' hvis tempoet holder.' : ''));
   }
-  // Puls på R14 og pulsfall (når beltet har gitt nok data)
-  var r14 = O.filter(function(b){ return b.rPuls[14]; });
-  if (r14.length >= 4){
-    var na = snitt(r14.slice(-2).map(function(b){ return b.rPuls[14]; })), da = snitt(r14.slice(0, 2).map(function(b){ return b.rPuls[14]; }));
-    var tempo = function(l){ return snitt(l.filter(function(b){ return !sp(b.o, 'skritt', 'varighet_s'); }).map(function(b){ return b.spm; }).filter(Boolean)); };
-    legg('info', 'Puls på R14 fra programmet er ' + fortegn(na - da, 0) + ' slag mot de første øktene med belte (' + k(na) + ' mot ' + k(da) + '), med tempo ' +
-      k(tempo(r14.slice(-2))) + ' mot ' + k(tempo(r14.slice(0, 2))) + ' skritt/min. Motstanden er ikke målt, så dette er ikke et sikkert tegn på bedre kondisjon.');
-  } else legg('info', 'Puls på motstand fra programmet og pulsfall kommer når det finnes 4 økter med pulsbelte (' + r14.length + ' nå).');
+  legg('info', 'Form, puls ved 120 skritt/min: ' + formStatus(O).tekst);
   var hrr = O.filter(function(b){ return b.hrr1 != null; });
   if (hrr.length){ var h = hrr[hrr.length - 1].hrr1; legg('info', 'Pulsfall første minutt etter siste økt: ' + k(h) + ' slag. Følg trenden; grensen på 12 slag gjelder etter en maksimal test.'); }
   // Kcal/min innenfor sammenlignbar periode
@@ -893,6 +987,11 @@ function tegnUker(){
    ================================================================ */
 function tegnKondisjon(){
   var O = D.okter;
+  var fs = formStatus(O), fj = O.map(function(b){ return { x: b.x, y: formJevn(b) }; }).filter(function(p){ return p.y != null; });
+  $('form-tekst').textContent = fs.tekst;
+  graf('g-form', 'scatter', [punkt('Økt', fs.punkter, F.faint), linje('Snitt 4 økter', rullendeOkter(fs.punkter, 4).slice(3), F.teal)].concat(fj.length ? [punkt('Jevnt tempo, minutt 10–22', fj, F.ok, { pointStyle: 'rectRot', pointRadius: 5 })] : []),
+    { enhet: 'slag/min', utenForklaring: !fj.length, x: xRamme(fs.punkter), tom: 'Kommer når Standard-økter er logget med pulsbelte og skritt', y: { suggestedMin: 115, suggestedMax: 155 },
+      referanser: { band: fs.siste != null ? [{ fra: fs.siste - 5, til: fs.siste + 5, farge: F.faint }] : [] } });
   var tempo = O.filter(function(b){ return b.spm; }).map(function(b){ return { x: b.x, y: b.spm }; });
   graf('g-tempo', 'scatter', [punkt('Økt', tempo, F.faint), linje('Snitt 4 økter', rullendeOkter(tempoOkter(O).map(function(b){ return { x: b.x, y: b.spm }; }), 4), F.ok)],
     { enhet: 'skritt/min', utenForklaring: true, referanser: { markorer: hendelsesMarkorer() } });
@@ -1037,7 +1136,7 @@ function tegnKropp(){
     linje('', D.vekt, F.blue, { tension: 0, borderWidth: 2 }), punkt('Andre veiinger', D.vektAndre, F.faint, { pointRadius: 2.5 })];
   var maxX = D.vekt.length ? D.vekt[D.vekt.length - 1].x : Date.now();
   // Milepæler ut fra nåværende vekt: den siste passerte og de tre neste, pluss «Ditt mål» alltid
-  var naVekt = D.naVekt ? D.naVekt.y : 0;
+  var naVekt = T ? T.niva : D.naVekt ? D.naVekt.y : 0;
   var under = ms.filter(function(m){ return m.vekt < naVekt; });
   var vis = ms.filter(function(m){ return m.vekt >= naVekt; }).slice(-1).concat(under.slice(0, 3));
   ms.forEach(function(m){ if (m.navn === 'Ditt mål' && vis.indexOf(m) < 0) vis.push(m); });
@@ -1046,16 +1145,16 @@ function tegnKropp(){
     var mal = under.slice(0, 3).pop();   // står alltid i vis
     var slutt = mal && T.eta(mal.vekt);
     if (slutt && slutt - T.na.x < 400 * DAG){
-      sett.push(linje('Framskriving', [{ x: T.na.x, y: T.na.y }, { x: slutt, y: mal.vekt }], F.blue, { borderDash: [6, 5], borderWidth: 1.5 }));
+      sett.push(linje('Framskriving', [{ x: T.na.x, y: T.niva }, { x: slutt, y: mal.vekt }], F.blue, { borderDash: [6, 5], borderWidth: 1.5 }));
       maxX = slutt;
     }
   }
   var alleY = D.vekt.concat(D.vektAndre).map(function(p){ return p.y; });   // grå veiinger klippes ikke
   var lav = Math.min.apply(null, vis.map(function(m){ return m.vekt; }).concat(alleY));
   var hoy = Math.max.apply(null, alleY.concat([lav + 5]));
-  $('vekt-tempo').textContent = T ? fortegn(T.perUke, 2) + ' kg/uke' : '';
-  $('vekt-framskriving').textContent = T && T.nok ?
-    'Stiplet = framskriving med tempoet ' + (T.dager >= 35 ? 'siste 6 uker' : 'siste ' + Math.round(T.dager) + ' dager') + '.' :
+  $('vekt-tempo').textContent = T ? (T.hold ? 'hold vekta · nivå ' + k(T.niva, 1) + ' kg' : tempoTekst(T)) : '';
+  $('vekt-framskriving').textContent = T && T.hold ? 'Målet er nådd, så det regnes ikke fram mot nye milepæler.' : T && T.nok ?
+    'Stiplet = framskriving med tempoet ' + (T.dager >= 35 ? 'siste 6 uker' : 'siste ' + Math.round(T.dager) + ' dager') + '. Tidsrommene gjelder hvis tempoet holder; jul, ferie og sykdom er ikke regnet med.' :
     'Framskriving og datoer vises ved minst 4 veiinger over minst 14 dager.';
   graf('g-vekt', 'scatter', sett, {
     des: 1, enhet: 'kg', utenForklaring: true, x: { max: maxX + 3 * DAG },
@@ -1101,11 +1200,11 @@ function tegnKropp(){
     { enhet: 'mmHg', x: xRamme(bt), tom: 'Ta bilde av blodtrykksmåleren fra morgenkortet i appen', y: { suggestedMin: 60, suggestedMax: 150 },
       referanser: { linjer: [{ y: 135, tekst: '135', farge: F.warn, venstre: true }, { y: 85, tekst: '85', farge: F.warn, venstre: true }] } });
 
-  var na = D.naVekt ? D.naVekt.y : null;
+  var na = T ? T.niva : D.naVekt ? D.naVekt.y : null;   // nivået på trendlinja: én veiing alene gjør ikke en milepæl nådd
   $('milepaeler').innerHTML = ms.map(function(m){
-    var naadd = na != null && na <= m.vekt, eta = T && !naadd ? T.eta(m.vekt) : null;
+    var naadd = na != null && na <= m.vekt, eta = T && !naadd ? spennTekst(T, m.vekt) : null;
     return '<tr><td class="v">' + (naadd ? '✓ ' : '') + m.navn + '</td><td>' + k(m.vekt, 1) + ' kg</td><td>' + (naadd ? 'nådd' : k(na - m.vekt, 1) + ' kg') +
-      '</td><td>' + (eta ? dato(eta) : naadd ? '' : '–') + '</td><td class="v gra">' + m.hvorfor + '</td></tr>';
+      '</td><td>' + (eta || (naadd ? '' : '–')) + '</td><td class="v gra">' + m.hvorfor + '</td></tr>';
   }).join('');
 }
 
@@ -1179,7 +1278,7 @@ function tegnTabell(){
       '</td><td' + (o.kcal_ca ? ' class="ca" title="omtrentlig"' : '') + '>' + k(o.kcal, 1) + sp(o, 'kcal') + '</td><td' + (b.kcalSammenlign ? '' : ' class="gra" title="før vekt ble lagt inn i maskinen"') + '>' + k(b.kpm, 1) + sp(o, 'kcal', 'varighet_s') +
       '</td><td>' + f3 + '</td><td>' + puls + '</td><td>' + k(b.rPuls[14]) + '</td><td>' + k(b.hrr1) +
       '</td><td class="v"><span class="merke ' + esc(kilde) + '">' + esc(kilde) + '</span>' + (o.lesing ? ' <span class="merke" title="lest fra bilde">📷</span>' : '') +
-      '</td><td class="notat">' + esc([o.mal_navn, { kunne_fortsatt: 'Kunne fortsatt', passe: 'Passe ferdig', helt_ferdig: 'Helt ferdig' }[o.overskudd], o.opplevd ? 'opplevd ' + o.opplevd + ' av 10' : null, o.notat].filter(Boolean).join(' · ')) + '</td></tr>';
+      '</td><td class="notat">' + esc([o.mal_navn, { kunne_fortsatt: 'Kunne fortsatt', passe: 'Passe ferdig', helt_ferdig: 'Helt ferdig' }[o.overskudd], tidIMal(b) ? 'i mål ' + imalTekst(tidIMal(b)) : null, o.opplevd ? 'opplevd ' + o.opplevd + ' av 10' : null, o.notat].filter(Boolean).join(' · ')) + '</td></tr>';
   }).join('');
   $('datakvalitet').innerHTML = 'Gul kcal = omtrentlig. Grå kcal/min = ikke sammenlignbar (før vekt/alder i maskinen). ~puls = fra pulsobservasjon i loggen, ikke målt kurve. ? = usikker bildeavlesning som ikke er rettet eller bekreftet i appen, og teller ikke i rekorder. (app) = appens tid, konsolltid mangler. Puls R14 bruker motstand fra programmet, ikke målt motstand. ' +
     'Hendelser: ' + HENDELSER.map(function(h){ return dato(msFra(h.dato)) + ' ' + h.tekst; }).join(' · ') + '.';
@@ -1380,7 +1479,7 @@ function tegnNokkel(){
     ut.push('<div class="nk ' + tone + '"><small>' + navn + '</small><b>' + tall + '<span>' + enhet + '</span></b><em class="' + (underTone || '') + '">' + under + '</em></div>');
   }
   nk(denne.ekv >= GRENSER.ukeMin ? 'ok' : '', 'Denne uka', Math.round(denne.ekv), ' / 150 min', forrige ? 'forrige ' + Math.round(forrige.ekv) : '');
-  if (T) nk(T.perUke < 0 ? 'ok' : 'warn', 'Vekt', k(D.naVekt.y, 1), ' kg', fortegn(T.perUke, 2) + ' kg/uke · ' + kd(D.naVekt.x), T.perUke < 0 ? 'ok' : 'warn');
+  if (T) nk(vektTone(T), 'Vekt', k(D.naVekt.y, 1), ' kg', (T.hold ? 'hold vekta' : 'ca. ' + fortegn(T.perUke, 1) + ' kg/uke') + ' · ' + kd(D.naVekt.x), vektTone(T));
   else if (D.naVekt) nk('', 'Vekt', k(D.naVekt.y, 1), ' kg', kd(D.naVekt.x));
   else nk('', 'Vekt', '–', '', 'ingen veiinger');
   var spm = tempoOkter(O);
@@ -1403,6 +1502,7 @@ function tegnNokkel(){
 function tegnAlt(){
   var feil = [];
   function kort(navn, f){ try { f(); } catch(e){ console.error(navn, e); feil.push(navn + ' (' + e.message + ')'); } }
+  kort('Neste økt', tegnNeste);
   if (D.okter.length){ kort('Nøkkeltall', tegnNokkel); kort('Innsikt', tegnInnsikt); kort('Målere', tegnMalere); kort('Uker', tegnUker); }
   else $('innsikt').innerHTML = '<li>Ingen økter ennå.</li>';
   kort('Kondisjon', tegnKondisjon); kort('Kropp', tegnKropp); kort('Hverdag', tegnKlokke); kort('Styrke', tegnStyrke);
